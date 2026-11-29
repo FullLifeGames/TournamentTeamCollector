@@ -61,6 +61,16 @@ namespace TournamentTeamCollector.Tests
         }
 
         [Test]
+        public void TheCachesSkipNeoSmartsScanForExpiredEntries()
+        {
+            var options = Collector.FileCacheOptions(_dir.File("replays.db"));
+
+            Assert.That(options.CleanupInterval, Is.Null);
+            Assert.That(options.MemoryOnly, Is.False);
+            Assert.That(options.CachePath, Is.EqualTo(_dir.File("replays.db")));
+        }
+
+        [Test]
         public async Task WritesTheOutputsOfTheTournaments()
         {
             Assert.That(await Collector.RunAsync(_options, _server), Is.EqualTo(ExitCodes.Done));
