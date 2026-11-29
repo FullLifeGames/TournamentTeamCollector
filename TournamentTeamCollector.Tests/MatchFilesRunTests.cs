@@ -87,7 +87,7 @@ namespace TournamentTeamCollector.Tests
             Assert.That(await Collector.RunAsync(_options, _server), Is.EqualTo(ExitCodes.Done));
 
             Assert.That(Directory.GetFileSystemEntries(_options.OutputDirectory).Select(Path.GetFileName),
-                Is.EquivalentTo(new[] { "output.json", "outputJustThreads.json", "newOutput.json", "Tournaments", "Matches" }));
+                Is.EquivalentTo(new[] { "output.json", "outputJustThreads.json", "newOutput.json", "Tournaments", "Matches", ScoutedTournaments.FileName }));
             Assert.That(Directory.GetFileSystemEntries(Out("Matches"), "*", SearchOption.AllDirectories).Select(path => Path.GetRelativePath(Out("Matches"), path).Replace('\\', '/')),
                 Is.EquivalentTo(new[]
                 {
@@ -206,6 +206,35 @@ namespace TournamentTeamCollector.Tests
         private static string Describe(string species, string? item, string? ability, string? tera, IEnumerable<string> moves, bool lead, IEnumerable<string> others) =>
             $"{species}|{item}|{ability}|{tera}|{string.Join(",", moves)}|{lead}|{string.Join(",", others)}";
 
+        /// <summary>Every file of the outputs by path, with the time Matches/index.json was made left out.</summary>
+        private Dictionary<string, string> Outputs() =>
+            Directory.GetFiles(_options.OutputDirectory, "*", SearchOption.AllDirectories).ToDictionary(
+                path => Path.GetRelativePath(_options.OutputDirectory, path).Replace('\\', '/'),
+                path => System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(path), "\"generated\":\"[^\"]*\"", "\"generated\":\"\""));
+
+        [Test]
+        public async Task TakingOverTheTournamentsThatDidNotChangeWritesTheSameOutputs()
+        {
+            Assert.That(await Collector.RunAsync(_options, _server), Is.EqualTo(ExitCodes.Done));
+            // The first run asked the server for every replay; this one answers them all from the cache.
+            Assert.That(await Collector.RunAsync(_options, _server), Is.EqualTo(ExitCodes.Done));
+            var scouted = Outputs();
+            var requests = _server.Requests.Count;
+            // Without the analysed replays, a tournament that is scouted again asks the server.
+            TestFiles.ForgetReplays(_options);
+
+            Assert.That(await Collector.RunAsync(_options, _server), Is.EqualTo(ExitCodes.Done));
+
+            Assert.That(_server.Requests, Has.Count.EqualTo(requests), "every tournament taken over");
+            var takenOver = Outputs();
+            Assert.That(takenOver.Keys, Is.EquivalentTo(scouted.Keys));
+            Assert.That(takenOver.Keys, Does.Contain("Tournaments/3700001.json").And.Contain("Matches/Formats/gen9ou.json").And.Contain(ScoutedTournaments.FileName));
+            foreach (var (path, text) in scouted)
+            {
+                Assert.That(takenOver[path], Is.EqualTo(text), path);
+            }
+        }
+
         [Test]
         public async Task AStoppedRunLeavesThePreviousMatchFiles()
         {
@@ -223,7 +252,7 @@ namespace TournamentTeamCollector.Tests
 
             Assert.That((int?)Read("index.json")["v"], Is.EqualTo(1));
             Assert.That(Directory.GetFileSystemEntries(_options.OutputDirectory).Select(Path.GetFileName),
-                Is.EquivalentTo(new[] { "output.json", "outputJustThreads.json", "newOutput.json", "Tournaments", "Matches" }));
+                Is.EquivalentTo(new[] { "output.json", "outputJustThreads.json", "newOutput.json", "Tournaments", "Matches", ScoutedTournaments.FileName }));
         }
 
         [TestCase(null)]

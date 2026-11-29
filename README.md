@@ -34,6 +34,9 @@ After a complete run it writes into the working folder:
 - `newOutput.json`: thread id to thread with replays and the scouting result including the formatted outputs
 - `Tournaments/<thread id>.json` and `Tournaments/<thread id>.txt` for each tournament, and `Tournaments/outputJustThreads.json`
 - `Matches/`: the Matches, Games and Teams grouped by Tournament and by Format, for the Tournament Teams view (see below)
+- `scouted-tournaments.json`: which tournaments the next run can take over (not an output for the site)
+
+A run takes over the teams of a tournament from the last complete run, from its `Tournaments/<thread id>.json`, instead of scouting its replays again, when it has the same replays as then (in any order: TournamentParser lists them in another order each run), the collector made them the same way (`ScoutedTournaments.TeamsVersion`) with the same ShowdownReplayScouter, and the last run answered all of them from the replay database. A tournament with a replay that went to the server is scouted again in the next run; one with replays known to be gone is taken over for 30 days, so that those replays are still asked for again. Scouting all tournaments again reads some 470,000 analysed replays from the replay database, one random read each, about three hours on a small server; taking a tournament over reads one file. Delete `scouted-tournaments.json` to scout every tournament again.
 
 Teams of replays that are gone are left out. The tournaments are scouted in the order of `output.json` and written one at a time, so a run holds the teams of one tournament, not of all (reading the 440 MB `output.json` of 2026-11-16 takes about 250 MB). The files are written into a staging folder and then moved into place, so `Tournaments/` holds only the tournaments of the current run. Matches without any tournament, a bot check, an unexpected page, a refusing replay server or a reached request limit leave all outputs as they were, `Matches/` included.
 
