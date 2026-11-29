@@ -89,9 +89,11 @@ namespace TournamentTeamCollector
             ShowdownReplayScouter.Core.Util.Common.HttpClient = client;
             try
             {
+                var previous = ScoutedTournaments.Load(options.OutputDirectory);
+                var next = new ScoutedTournaments();
                 // Removes what it wrote unless committed: a stop or an error leaves the previous outputs as they were.
-                using var writer = new OutputWriter(options.OutputDirectory, matchFiles);
-                await ScoutAsync(tournaments, new Scouter(replayCache), options, writer, guard.StopToken).ConfigureAwait(false);
+                using var writer = new OutputWriter(options.OutputDirectory, matchFiles, next);
+                await ScoutAsync(tournaments, new Scouter(replayCache), options, writer, guard, previous, next).ConfigureAwait(false);
                 await writer.CommitAsync().ConfigureAwait(false);
                 Console.WriteLine($"Wrote {tournaments.Count} tournaments with {writer.Teams} teams");
                 return ExitCodes.Done;
@@ -176,42 +178,76 @@ namespace TournamentTeamCollector
         public const int ReplaysPerScoutingCall = 20;
 
         /// <summary>
-        /// Scouts the tournaments in the order of output.json and hands each to the writer right away, then lets go of its
-        /// teams: a run holds the teams of one tournament at a time.
+        /// Scouts the tournaments in the order of output.json, or takes over their teams from the last run where
+        /// <paramref name="previous"/> allows it, and hands each to the writer right away, then lets go of its teams: a run
+        /// holds the teams of one tournament at a time. Records in <paramref name="next"/> the tournaments the next run can
+        /// take over.
         /// </summary>
-        private static async Task ScoutAsync(Dictionary<string, ThreadWithReplays> tournaments, Scouter scouter, RunOptions options, OutputWriter writer, CancellationToken stop)
+        private static async Task ScoutAsync(Dictionary<string, ThreadWithReplays> tournaments, Scouter scouter, RunOptions options, OutputWriter writer,
+            ReplayRequestGuard guard, ScoutedTournaments previous, ScoutedTournaments next)
         {
+            var now = options.Clock.GetUtcNow();
             var count = 1;
+            var takenOver = 0;
             foreach (var (id, tournament) in tournaments.OrderBy(kv => kv.Value.Name, OutputWriter.NameOrder))
             {
-                Console.WriteLine($"Scouting {tournament.Replays.Count} replays for: {tournament.Name} ({count}/{tournaments.Count})");
-                try
+                var progress = $"{tournament.Name} ({count}/{tournaments.Count})";
+                if (previous.TakeOver(id, tournament, options.OutputDirectory, now, next) is List<Team> previousTeams)
                 {
-                    var teams = new List<Team>();
-                    foreach (var chunk in tournament.Replays.Chunk(ReplaysPerScoutingCall))
-                    {
-                        var scoutingResult = await scouter.ScoutReplaysAsync(new ScoutingRequest()
-                        {
-                            Links = chunk.Select(replay => new Uri(replay)).ToList(),
-                            MaxConcurrentReplayAnalysis = options.MaxConcurrentReplayAnalysis,
-                            // Merged below over the whole tournament, as one grouped request would.
-                            Grouped = false,
-                        }, stop).ConfigureAwait(false);
-                        // A replay that is gone yields a team without replay and Pokémon.
-                        teams.AddRange(scoutingResult?.Teams.Where(team => team.IsValid()) ?? []);
-                    }
-                    // The same team in several replays of the tournament becomes one team with all of them.
-                    var merged = scouter.TeamMerger.MergeTeams(teams).ToList();
-                    tournament.ScoutingResult = new ApiScoutingResult() { Teams = merged };
-                    Console.WriteLine($"Scouted {merged.Count} teams for: {tournament.Name} ({count}/{tournaments.Count})");
+                    tournament.ScoutingResult = new ApiScoutingResult() { Teams = previousTeams };
+                    takenOver++;
+                    Console.WriteLine($"Took over {previousTeams.Count} teams from the last run for: {progress}");
                 }
-                catch (Exception e) when (!stop.IsCancellationRequested)
+                else
                 {
-                    Console.Error.WriteLine($"Error on thread: {tournament.Name}: {e.Message}");
+                    await ScoutTournamentAsync(id, tournament, scouter, options, guard, now, next, progress).ConfigureAwait(false);
                 }
                 await writer.AddAsync(id, tournament).ConfigureAwait(false);
                 tournament.ScoutingResult = null;
                 count++;
+            }
+            Console.WriteLine($"Took over {takenOver} tournaments from the last run, scouted {tournaments.Count - takenOver}");
+        }
+
+        /// <summary>
+        /// Sets the tournament's scouting result, and records it in <paramref name="next"/> if the cache answered all its
+        /// replays: what the server answers can still change. Leaves the result unset after an error on the thread.
+        /// </summary>
+        private static async Task ScoutTournamentAsync(string id, ThreadWithReplays tournament, Scouter scouter, RunOptions options,
+            ReplayRequestGuard guard, DateTimeOffset now, ScoutedTournaments next, string progress)
+        {
+            var stop = guard.StopToken;
+            Console.WriteLine($"Scouting {tournament.Replays.Count} replays for: {progress}");
+            try
+            {
+                var sent = guard.Sent;
+                var knownMissing = guard.KnownMissing;
+                var teams = new List<Team>();
+                foreach (var chunk in tournament.Replays.Chunk(ReplaysPerScoutingCall))
+                {
+                    var scoutingResult = await scouter.ScoutReplaysAsync(new ScoutingRequest()
+                    {
+                        Links = chunk.Select(replay => new Uri(replay)).ToList(),
+                        MaxConcurrentReplayAnalysis = options.MaxConcurrentReplayAnalysis,
+                        // Merged below over the whole tournament, as one grouped request would.
+                        Grouped = false,
+                    }, stop).ConfigureAwait(false);
+                    // A replay that is gone yields a team without replay and Pokémon.
+                    teams.AddRange(scoutingResult?.Teams.Where(team => team.IsValid()) ?? []);
+                }
+                // The same team in several replays of the tournament becomes one team with all of them.
+                var merged = scouter.TeamMerger.MergeTeams(teams).ToList();
+                tournament.ScoutingResult = new ApiScoutingResult() { Teams = merged };
+                Console.WriteLine($"Scouted {merged.Count} teams for: {progress}");
+                if (guard.Sent == sent)
+                {
+                    // Gone replays are asked for again after a while.
+                    next.Record(id, tournament, guard.KnownMissing == knownMissing ? null : now + options.MissingReplayRecheck);
+                }
+            }
+            catch (Exception e) when (!stop.IsCancellationRequested)
+            {
+                Console.Error.WriteLine($"Error on thread: {tournament.Name}: {e.Message}");
             }
         }
     }

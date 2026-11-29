@@ -6,7 +6,8 @@ namespace TournamentTeamCollector
 {
     /// <summary>
     /// Writes the outputs of a run: output.json, outputJustThreads.json, newOutput.json and Tournaments/ with
-    /// &lt;thread id&gt;.json, &lt;thread id&gt;.txt and outputJustThreads.json, and Matches/ if the run asks for it.
+    /// &lt;thread id&gt;.json, &lt;thread id&gt;.txt and outputJustThreads.json, Matches/ if the run asks for it, and
+    /// <see cref="ScoutedTournaments.FileName"/> for the next run if given.
     /// <para>
     /// Tournaments are added one at a time, in the order of output.json (by thread name), and written right away, so a run
     /// holds the teams of one tournament instead of all of them (some 550,000 teams for all of Smogon's tournaments).
@@ -34,16 +35,19 @@ namespace TournamentTeamCollector
         private readonly JsonTextWriter _output;
         private readonly JsonTextWriter _newOutput;
         private readonly MatchFileRun? _matchFiles;
+        private readonly ScoutedTournaments? _scouted;
         private readonly List<(string Id, TournamentParser.Data.Thread Thread)> _threads = [];
         private bool _committed;
 
         public int Teams { get; private set; }
 
         /// <param name="matchFiles">Also writes Matches/ from it, if given.</param>
-        public OutputWriter(string directory, MatchFileRun? matchFiles = null)
+        /// <param name="scouted">Also writes it, if given: filled during the run, written on commit.</param>
+        public OutputWriter(string directory, MatchFileRun? matchFiles = null, ScoutedTournaments? scouted = null)
         {
             _directory = directory;
             _matchFiles = matchFiles;
+            _scouted = scouted;
             _staging = Path.Combine(directory, StagingFolder);
             if (Directory.Exists(_staging))
             {
@@ -95,7 +99,11 @@ namespace TournamentTeamCollector
             Serialize(Path.Combine(_stagingTournaments, JustThreadsFileName), justThreads);
             // Before anything moves: a failure here leaves all previous outputs as they were.
             _matchFiles?.Write(Path.Combine(_staging, MatchFiles.Folder));
+            _scouted?.Write(Path.Combine(_staging, ScoutedTournaments.FileName));
 
+            // The record of the last run goes first and the new one comes last, once Tournaments/ holds the teams it
+            // describes: a run that dies in between leaves none, and the next run scouts every tournament.
+            File.Delete(Path.Combine(_directory, ScoutedTournaments.FileName));
             foreach (var file in new[] { RunOptions.OutputFileName, JustThreadsFileName, NewOutputFileName })
             {
                 File.Move(Path.Combine(_staging, file), Path.Combine(_directory, file), overwrite: true);
@@ -104,6 +112,10 @@ namespace TournamentTeamCollector
             if (_matchFiles != null)
             {
                 previous.Add(MoveIntoPlace(MatchFiles.Folder, PreviousMatchesFolder));
+            }
+            if (_scouted != null)
+            {
+                File.Move(Path.Combine(_staging, ScoutedTournaments.FileName), Path.Combine(_directory, ScoutedTournaments.FileName));
             }
             Directory.Delete(_staging, true);
             foreach (var folder in previous.Where(Directory.Exists))

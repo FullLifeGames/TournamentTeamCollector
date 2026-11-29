@@ -152,6 +152,25 @@ namespace TournamentTeamCollector.Tests
         }
     }
 
+    internal static class TestFiles
+    {
+        /// <summary>Deletes the replay database of the options: analysed replays and replays known to be gone.</summary>
+        public static void ForgetReplays(RunOptions options)
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            foreach (var file in Directory.GetFiles(Path.GetDirectoryName(options.ReplayDatabasePath)!, Path.GetFileName(options.ReplayDatabasePath) + "*"))
+            {
+                File.Delete(file);
+            }
+        }
+    }
+
+    /// <summary>The system's clock, moved.</summary>
+    internal sealed class MovedClock(TimeSpan by) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + by;
+    }
+
     internal sealed class TempDirectory : IDisposable
     {
         public string Path { get; } = Directory.CreateTempSubdirectory("ttc-tests-").FullName;

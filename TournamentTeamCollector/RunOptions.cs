@@ -17,7 +17,10 @@ namespace TournamentTeamCollector
         /// <summary>Analysed replays, and replays the server no longer has.</summary>
         public string ReplayDatabasePath { get; set; } = "ShowdownReplayScouter.db";
 
-        /// <summary>Folder that receives output.json, outputJustThreads.json, newOutput.json, Tournaments/ and Matches/.</summary>
+        /// <summary>
+        /// Folder that receives output.json, outputJustThreads.json, newOutput.json, Tournaments/, Matches/ and
+        /// <see cref="ScoutedTournaments.FileName"/>.
+        /// </summary>
         public string OutputDirectory { get; set; } = ".";
 
         /// <summary>
@@ -47,6 +50,9 @@ namespace TournamentTeamCollector
 
         /// <summary>How long a replay that the server answered with 404 is not requested again.</summary>
         public TimeSpan MissingReplayRecheck { get; set; } = TimeSpan.FromDays(30);
+
+        /// <summary>The time for <see cref="ScoutedTournaments"/>; tests move it.</summary>
+        public TimeProvider Clock { get; set; } = TimeProvider.System;
 
         /// <summary>
         /// Replays of one tournament analysed at the same time. Requests to the replay server still go out one at a time

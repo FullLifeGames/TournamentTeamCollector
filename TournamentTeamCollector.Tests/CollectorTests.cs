@@ -100,7 +100,7 @@ namespace TournamentTeamCollector.Tests
             Assert.That(newOutput["3700001"]!["ScoutingResult"]!["Outputs"], Is.Not.Null.And.Not.Empty);
 
             Assert.That(Directory.GetFileSystemEntries(_options.OutputDirectory).Select(Path.GetFileName),
-                Is.EquivalentTo(new[] { "output.json", "outputJustThreads.json", "newOutput.json", "Tournaments" }));
+                Is.EquivalentTo(new[] { "output.json", "outputJustThreads.json", "newOutput.json", "Tournaments", ScoutedTournaments.FileName }));
         }
 
         [Test]
@@ -115,6 +115,118 @@ namespace TournamentTeamCollector.Tests
             Assert.That(_server.Requests, Has.Count.EqualTo(3));
             Assert.That(JObject.Parse(File.ReadAllText(Out("Tournaments/3700001.json")))["Teams"], Has.Count.EqualTo(2));
             Assert.That(first, Does.Contain("pitfire"));
+        }
+
+        private JObject Scouted() => JObject.Parse(File.ReadAllText(Out(ScoutedTournaments.FileName)));
+
+        /// <summary>Runs twice: the first asks the server for every replay, the second answers them all from the cache.</summary>
+        private async Task ScoutTwiceAsync()
+        {
+            Assert.That(await Collector.RunAsync(_options, _server), Is.EqualTo(ExitCodes.Done));
+            Assert.That(await Collector.RunAsync(_options, _server), Is.EqualTo(ExitCodes.Done));
+        }
+
+        /// <summary>Runs without the analysed replays, so that each tournament scouted again asks the server; returns what it asked.</summary>
+        private async Task<string[]> RunWithoutTheReplaysAsync(int expected = ExitCodes.Done)
+        {
+            TestFiles.ForgetReplays(_options);
+            var before = _server.Requests.Count;
+            Assert.That(await Collector.RunAsync(_options, _server), Is.EqualTo(expected));
+            return _server.Requests.Skip(before).ToArray();
+        }
+
+        [Test]
+        public async Task ATournamentThatAskedTheServerIsScoutedAgainInTheNextRun()
+        {
+            Assert.That(await Collector.RunAsync(_options, _server), Is.EqualTo(ExitCodes.Done));
+
+            Assert.That(Scouted()["Tournaments"], Is.Empty);
+            Assert.That(await RunWithoutTheReplaysAsync(), Has.Length.EqualTo(3));
+        }
+
+        [Test]
+        public async Task ARunTakesOverTheTournamentsThatDidNotChange()
+        {
+            await ScoutTwiceAsync();
+
+            Assert.That(((JObject)Scouted()["Tournaments"]!).Properties().Select(p => p.Name), Is.EquivalentTo(new[] { "3700001", "3700002" }));
+            Assert.That(await RunWithoutTheReplaysAsync(), Is.Empty);
+            Assert.That(JObject.Parse(File.ReadAllText(Out("output.json")))["3700001"]!["Teams"], Has.Count.EqualTo(2));
+        }
+
+        [Test]
+        public async Task TheSameReplaysInAnotherOrderAreTakenOver()
+        {
+            await ScoutTwiceAsync();
+            ParserOutput.Write(_options.MatchesPath!, ParserOutput.Users(
+                ParserOutput.Match("3700001", "Test Open - Round 1", "pitfire", "chansey and lulu", GoneReplay, Replay),
+                ParserOutput.Match("3700002", "Another Cup - Finals", "Alice", "Bob", OtherGoneReplay)
+            ));
+
+            Assert.That(await RunWithoutTheReplaysAsync(), Is.Empty);
+        }
+
+        [Test]
+        public async Task ATournamentWithOtherReplaysIsScoutedAgain()
+        {
+            await ScoutTwiceAsync();
+            _server.Serve(Replay + "2.json", File.ReadAllText(Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "smogtours-gen9ou-848010.json")));
+            ParserOutput.Write(_options.MatchesPath!, ParserOutput.Users(
+                ParserOutput.Match("3700001", "Test Open - Round 1", "pitfire", "chansey and lulu", Replay, GoneReplay),
+                ParserOutput.Match("3700001", "Test Open - Round 1", "pitfire", "chansey and lulu", Replay + "2"),
+                ParserOutput.Match("3700002", "Another Cup - Finals", "Alice", "Bob", OtherGoneReplay)
+            ));
+
+            Assert.That(await RunWithoutTheReplaysAsync(), Is.EquivalentTo(new[] { Replay + ".json", GoneReplay + ".json", Replay + "2.json" }));
+            var teams = (JArray)JObject.Parse(File.ReadAllText(Out("Tournaments/3700001.json")))["Teams"]!;
+            Assert.That(teams.Select(team => team["Replays"]!.Count()), Is.EqualTo(new[] { 2, 2 }));
+        }
+
+        [Test]
+        public async Task ATournamentWithGoneReplaysIsScoutedAgainAfterTheRecheckTime()
+        {
+            const string ThirdReplay = Replay + "3";
+            _server.Serve(ThirdReplay + ".json", File.ReadAllText(Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "smogtours-gen9ou-848010.json")));
+            ParserOutput.Write(_options.MatchesPath!, ParserOutput.Users(
+                ParserOutput.Match("3700001", "Test Open - Round 1", "pitfire", "chansey and lulu", Replay, GoneReplay),
+                ParserOutput.Match("3700002", "Another Cup - Finals", "Alice", "Bob", OtherGoneReplay),
+                ParserOutput.Match("3700003", "Third Cup - Finals", "Alice", "Bob", ThirdReplay)
+            ));
+            await ScoutTwiceAsync();
+            Assert.That((string?)Scouted()["Tournaments"]!["3700003"]!["Until"], Is.Null, "no gone replay");
+
+            _options.Clock = new MovedClock(_options.MissingReplayRecheck - TimeSpan.FromDays(1));
+            Assert.That(await RunWithoutTheReplaysAsync(), Is.Empty);
+
+            _options.Clock = new MovedClock(_options.MissingReplayRecheck + TimeSpan.FromDays(1));
+            Assert.That(await RunWithoutTheReplaysAsync(), Is.EquivalentTo(new[] { Replay + ".json", GoneReplay + ".json", OtherGoneReplay + ".json" }));
+        }
+
+        [Test]
+        public async Task TeamsOfAnotherVersionAreNotTakenOver()
+        {
+            await ScoutTwiceAsync();
+            var scouted = Scouted();
+            scouted["Version"] = "0+an older scouter";
+            File.WriteAllText(Out(ScoutedTournaments.FileName), scouted.ToString());
+
+            Assert.That(await RunWithoutTheReplaysAsync(), Has.Length.EqualTo(3));
+        }
+
+        [Test]
+        public async Task AStoppedRunKeepsWhatTheLastRunTakesOver()
+        {
+            await ScoutTwiceAsync();
+            var scouted = File.ReadAllText(Out(ScoutedTournaments.FileName));
+            ParserOutput.Write(_options.MatchesPath!, ParserOutput.Users(
+                ParserOutput.Match("3700001", "Test Open - Round 1", "pitfire", "chansey and lulu", Replay, GoneReplay, Replay + "2"),
+                ParserOutput.Match("3700002", "Another Cup - Finals", "Alice", "Bob", OtherGoneReplay)
+            ));
+            _options.MaxRequests = 1;
+
+            Assert.That(await RunWithoutTheReplaysAsync(ExitCodes.RequestLimit), Is.EqualTo(new[] { Replay + ".json" }));
+
+            Assert.That(File.ReadAllText(Out(ScoutedTournaments.FileName)), Is.EqualTo(scouted));
         }
 
         [Test]
