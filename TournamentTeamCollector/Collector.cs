@@ -78,7 +78,7 @@ namespace TournamentTeamCollector
                 return ExitCodes.Error;
             }
 
-            using var replayCache = new SqliteCache(new SqliteCacheOptions() { MemoryOnly = false, CachePath = options.ReplayDatabasePath });
+            using var replayCache = new SqliteCache(FileCacheOptions(options.ReplayDatabasePath));
             var polite = new PoliteHttpMessageHandler(
                 new PoliteHttpOptions() { MinDelay = options.RequestDelay },
                 replayServer ?? PoliteHttpMessageHandler.CreatePlainHttpHandler()
@@ -139,6 +139,15 @@ namespace TournamentTeamCollector
         /// After the first run only changes are read. Never point it at a database that a TournamentParser job writes at the
         /// same time.
         /// </summary>
+        /// <summary>
+        /// A cache in a file, without NeoSmart's scan for expired entries (at start and every 30 minutes by default). On the
+        /// 6.5 GB replay cache under the job's MemoryMax of 4G, each scan read the whole file from disk and took most of the
+        /// 30 minutes: on 2026-11-28 the run scouted 89 threads in six hours instead of about 750. Reads skip expired entries
+        /// anyway; they only stay in the file until written again.
+        /// </summary>
+        public static SqliteCacheOptions FileCacheOptions(string path) =>
+            new() { MemoryOnly = false, CachePath = path, CleanupInterval = null };
+
         private static async Task<IDictionary<string, User>> CrawlSmogonAsync(string parserDatabasePath, int maxRequests)
         {
             Console.WriteLine($"Crawling Smogon with TournamentParser, crawl state in {parserDatabasePath}");
@@ -146,7 +155,7 @@ namespace TournamentTeamCollector
             TournamentParser.Util.Common.HttpClient = PoliteHttpMessageHandler.CreateClient(smogon);
             try
             {
-                using var parserCache = new SqliteCache(new SqliteCacheOptions() { MemoryOnly = false, CachePath = parserDatabasePath });
+                using var parserCache = new SqliteCache(FileCacheOptions(parserDatabasePath));
                 var parser = new SmogonParser(parserCache, new CollectorOptions() { MaxRequests = maxRequests });
                 return await parser.GetMatchesForUsers().ConfigureAwait(false);
             }
