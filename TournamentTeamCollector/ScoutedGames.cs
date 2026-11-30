@@ -226,6 +226,12 @@ namespace TournamentTeamCollector
         /// 2023. The tournament's own collection ("SCL VI - Replays") has the Game. Round threads are not ranked so: their
         /// first post often gets the replays of the round added, and it is still their round.
         /// </para>
+        /// <para>
+        /// If the chosen match does not have both players, but its thread pairs them, the Game is a Game of that pairing
+        /// (<see cref="MatchTable.MatchOfPlayers"/>): the parser makes a replay post a match of its author, and managers and
+        /// teammates post the replays of others, and the opponent of such a match is the first user the post names: "over"
+        /// or "won" are users too.
+        /// </para>
         /// </summary>
         private int ChooseOwner(string replayKey, int thread, Replay replay, bool onlyThisThread)
         {
@@ -259,6 +265,10 @@ namespace TournamentTeamCollector
                     best = candidate;
                     bestRank = rank;
                 }
+            }
+            if (best != NoOwner && bestRank.Fit > -2 && _matches.MatchOfPlayers(_matches.Matches[best].Thread, alts) is int pairing)
+            {
+                return pairing;
             }
             return best;
         }
