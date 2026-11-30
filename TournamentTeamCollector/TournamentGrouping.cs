@@ -29,13 +29,18 @@ namespace TournamentTeamCollector
     /// Groups the threads into Tournaments, as the prototype of the Tournament Teams view does: threads whose Tournament names
     /// (<see cref="TournamentNames.Split"/>) have the same key belong together, unless more than <see cref="GapDays"/> days lie
     /// between them (the UU Open of 2016 is not the UU Open of 2017). Names that several Tournaments share get the year their
-    /// first thread started, and ids are made from the names.
+    /// first thread started, and ids are made from the names. A thread named by the initials of a Tournament
+    /// ("SCL VI - Replays" of "Smogon Champions League VI") in the same forum is a thread of that Tournament.
     /// </summary>
     public static class TournamentGrouping
     {
         public const int GapDays = 150;
 
         private static readonly Regex Reserved = new("^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$", RegexOptions.CultureInvariant);
+
+        /// <summary>A name of two or more words and a number: "Smogon Champions League VI", "Smogon Premier League 17".</summary>
+        private static readonly Regex WordsAndNumber = new(
+            @"^(?<words>\p{L}+(?:\s+\p{L}+)+)\s+(?<number>[IVXLC]+|[0-9]+)$", RegexOptions.CultureInvariant);
 
         private sealed class Cluster
         {
@@ -52,14 +57,30 @@ namespace TournamentTeamCollector
             MatchTable matches, ForumTree? forums, CategoryRules rules, Overrides overrides)
         {
             var threads = matches.Threads;
-            var byKey = new Dictionary<string, List<(int Thread, string Tournament, string Round)>>(StringComparer.Ordinal);
+            var names = new (string Tournament, string Round, bool Overridden)[threads.Count];
             for (var thread = 0; thread < threads.Count; thread++)
             {
                 var (tournament, round) = TournamentNames.Split(threads[thread].Name);
-                if (overrides.Threads.TryGetValue(threads[thread].Id, out var correction))
+                var overridden = overrides.Threads.TryGetValue(threads[thread].Id, out var correction);
+                if (overridden)
                 {
-                    tournament = string.IsNullOrWhiteSpace(correction.Tournament) ? tournament : correction.Tournament.Trim();
+                    tournament = string.IsNullOrWhiteSpace(correction!.Tournament) ? tournament : correction.Tournament.Trim();
                     round = correction.Round?.Trim() ?? round;
+                }
+                names[thread] = (tournament, round, overridden);
+            }
+            var fullNames = FullNamesByInitials(names.Select(name => name.Tournament).ToList(), threads, forums);
+
+            var byKey = new Dictionary<string, List<(int Thread, string Tournament, string Round)>>(StringComparer.Ordinal);
+            for (var thread = 0; thread < threads.Count; thread++)
+            {
+                var (tournament, round, overridden) = names[thread];
+                if (!overridden
+                    && forums?.ForumOf(threads[thread].Id) is string forum
+                    && fullNames.TryGetValue((forum, TournamentNames.Key(tournament)), out var fullName)
+                    && fullName != null)
+                {
+                    tournament = fullName;
                 }
                 // A name without Latin letters or digits groups only with the same name.
                 var key = TournamentNames.Key(tournament) is { Length: > 0 } latin ? latin : "\u0001" + tournament.ToLowerInvariant();
@@ -153,6 +174,40 @@ namespace TournamentTeamCollector
         }
 
         public static int YearOf(int day) => DateTime.UnixEpoch.AddDays(day).Year;
+
+        /// <summary>
+        /// Per forum, the key of the initials and number of each name of two or more words and a number ("sclvi"), with that
+        /// name ("Smogon Champions League VI"); null where two names of the forum have the same initials.
+        /// </summary>
+        private static Dictionary<(string Forum, string Key), string?> FullNamesByInitials(
+            IReadOnlyList<string> tournaments, IReadOnlyList<MatchTable.ThreadEntry> threads, ForumTree? forums)
+        {
+            var fullNames = new Dictionary<(string Forum, string Key), string?>();
+            if (forums == null)
+            {
+                return fullNames;
+            }
+            for (var thread = 0; thread < threads.Count; thread++)
+            {
+                var match = WordsAndNumber.Match(tournaments[thread]);
+                if (!match.Success || forums.ForumOf(threads[thread].Id) is not string forum)
+                {
+                    continue;
+                }
+                var initials = string.Concat(match.Groups["words"].Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(word => word[0]));
+                var key = (forum, TournamentNames.Key(initials + match.Groups["number"].Value));
+                var name = tournaments[thread];
+                if (!fullNames.TryGetValue(key, out var known))
+                {
+                    fullNames.Add(key, name);
+                }
+                else if (known != null && TournamentNames.Key(known) != TournamentNames.Key(name))
+                {
+                    fullNames[key] = null;
+                }
+            }
+            return fullNames;
+        }
 
         private static Cluster ToCluster(List<(int Thread, string Tournament, string Round)> entries, IReadOnlyList<MatchTable.ThreadEntry> threads)
         {
