@@ -7,7 +7,7 @@ namespace TournamentTeamCollector
     /// matches it has and when they were posted; per match with replay links its thread, players, winner, day and links. The
     /// parser's output holds a million matches, so they are kept compactly: players are indices, links are positions in the
     /// thread's link list (<see cref="ThreadWithReplays.Replays"/>, which the run keeps anyway), and matches without replay
-    /// links are only counted.
+    /// links are kept as pairings, for Games whose own match the replay's players are not in (<see cref="MatchOfPlayers"/>).
     /// </summary>
     public sealed class MatchTable
     {
@@ -46,13 +46,20 @@ namespace TournamentTeamCollector
             public int LastDay { get; internal set; } = -1;
         }
 
-        /// <summary>A match with at least one replay link.</summary>
+        /// <summary>A match with at least one replay link, or a pairing that a Game went to (<see cref="MatchOfPlayers"/>).</summary>
         public readonly record struct MatchEntry(int Thread, int A, int B, byte Winner, int Day, int[] Links);
 
         private readonly IReadOnlyDictionary<string, string> _aliases;
         private readonly List<ThreadEntry> _threads = [];
         private readonly Dictionary<string, int> _threadIndex = new(StringComparer.Ordinal);
         private readonly List<MatchEntry> _matches = [];
+        // The matches without replay links that name two users, until a Game goes to one (then it is a MatchEntry).
+        private readonly List<MatchEntry> _pairings = [];
+        // After Complete: per thread (from _threadStart[thread] to _threadStart[thread + 1]) its matches and pairings, a
+        // match as its index and a pairing as ~index.
+        private int[] _threadStart = [];
+        private int[] _ofThread = [];
+        private string[] _playerIds = [];
         private readonly List<string> _playerKeys = [];
         private readonly List<string> _playerNames = [];
         private readonly Dictionary<string, int> _playerIndex = new(StringComparer.Ordinal);
@@ -80,7 +87,7 @@ namespace TournamentTeamCollector
 
         public bool TryGetThread(string id, out int thread) => _threadIndex.TryGetValue(id, out thread);
 
-        /// <summary>The Player of a user key after the aliases, or null if no match with replay links names it.</summary>
+        /// <summary>The Player of a user key after the aliases, or null if no match names it.</summary>
         public int? FindPlayer(string? key) =>
             !string.IsNullOrWhiteSpace(key) && _playerIndex.TryGetValue(Canonical(key), out var player) ? player : null;
 
@@ -150,7 +157,7 @@ namespace TournamentTeamCollector
                 entry.FirstDay = entry.FirstDay < 0 ? day : Math.Min(entry.FirstDay, day);
                 entry.LastDay = Math.Max(entry.LastDay, day);
             }
-            if (links.Length == 0)
+            if (links.Length == 0 && (string.IsNullOrWhiteSpace(match.FirstUser) || string.IsNullOrWhiteSpace(match.SecondUser)))
             {
                 return;
             }
@@ -161,6 +168,11 @@ namespace TournamentTeamCollector
             // tour won (WinnerGuessed), which fails where both play on, as in double elimination and team tours.
             var winnerKey = string.IsNullOrWhiteSpace(match.Winner) || match.WinnerGuessed ? null : Canonical(match.Winner);
             var winner = winnerKey == null ? 0 : a >= 0 && winnerKey == _playerKeys[a] ? 1 : b >= 0 && winnerKey == _playerKeys[b] ? 2 : 0;
+            if (links.Length == 0)
+            {
+                _pairings.Add(new MatchEntry(threadIndex, a, b, (byte)winner, day, []));
+                return;
+            }
             var matchIndex = _matches.Count;
             _matches.Add(new MatchEntry(threadIndex, a, b, (byte)winner, day, links));
             foreach (var link in links)
@@ -191,6 +203,72 @@ namespace TournamentTeamCollector
             _seen = null;
             _matches.TrimExcess();
             _candidates.TrimExcess();
+            _pairings.TrimExcess();
+
+            _playerIds = _playerKeys.Select(TournamentNames.ShowdownId).ToArray();
+            _threadStart = new int[_threads.Count + 1];
+            foreach (var match in _matches.Concat(_pairings))
+            {
+                _threadStart[match.Thread + 1]++;
+            }
+            for (var thread = 0; thread < _threads.Count; thread++)
+            {
+                _threadStart[thread + 1] += _threadStart[thread];
+            }
+            _ofThread = new int[_matches.Count + _pairings.Count];
+            var next = _threadStart[..^1];
+            for (var match = 0; match < _matches.Count; match++)
+            {
+                _ofThread[next[_matches[match].Thread]++] = match;
+            }
+            for (var pairing = 0; pairing < _pairings.Count; pairing++)
+            {
+                _ofThread[next[_pairings[pairing].Thread]++] = ~pairing;
+            }
+        }
+
+        /// <summary>
+        /// The match of a thread between the two players of a Game, by the Showdown ids of their user keys: one that names a
+        /// winner first, then the one added first. A pairing (a match without replay links) becomes a match here, without
+        /// links: the Game is a Game of it. Null if the thread pairs no such two users.
+        /// </summary>
+        /// <param name="players">The Showdown ids of the replay's players.</param>
+        public int? MatchOfPlayers(int thread, IReadOnlySet<string> players)
+        {
+            if (players.Count < 2 || thread + 1 >= _threadStart.Length)
+            {
+                return null;
+            }
+            var found = -1;
+            for (var i = _threadStart[thread]; i < _threadStart[thread + 1]; i++)
+            {
+                var entry = _ofThread[i] >= 0 ? _matches[_ofThread[i]] : _pairings[~_ofThread[i]];
+                if (entry.A < 0 || entry.B < 0 || _playerIds[entry.A] == _playerIds[entry.B]
+                    || !players.Contains(_playerIds[entry.A]) || !players.Contains(_playerIds[entry.B]))
+                {
+                    continue;
+                }
+                if (found < 0)
+                {
+                    found = i;
+                }
+                if (entry.Winner != 0)
+                {
+                    found = i;
+                    break;
+                }
+            }
+            if (found < 0)
+            {
+                return null;
+            }
+            if (_ofThread[found] < 0)
+            {
+                var pairing = _pairings[~_ofThread[found]];
+                _ofThread[found] = _matches.Count;
+                _matches.Add(pairing);
+            }
+            return _ofThread[found];
         }
 
         private string Canonical(string key) => _aliases.TryGetValue(key, out var canonical) ? canonical : key;

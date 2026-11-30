@@ -131,6 +131,43 @@ namespace TournamentTeamCollector.Tests
             Assert.That(games.Games, Has.Count.EqualTo(2));
         }
 
+        /// <summary>
+        /// A manager posts the replay of a player of the team: the parser makes it a match of the manager, against the first
+        /// user the post names ("over", from "THIS ISN'T OVER YET"). The thread pairs the replay's players, without a link.
+        /// </summary>
+        [Test]
+        public void AGameWhoseMatchItsPlayersAreNotInIsAGameOfThePairingOfTheThreadThatTheyAre()
+        {
+            var table = ParserOutput.Table(
+                ParserOutput.Match("40", "SCL VI - Week 3", "mada", "setsu").Posted(2026, 9, 1).WonBy("setsu"),
+                ParserOutput.Match("40", "SCL VI - Week 3", "finchinator", "soulwind").Posted(2026, 9, 1),
+                ParserOutput.Match("40", "SCL VI - Week 3", "finchinator", "over", Server + "gen9ou-401").Posted(2026, 9, 4).WonBy(null)
+            );
+            var games = new ScoutedGames(table);
+
+            games.AddThread("40", Teams(("gen9ou-401", "Mada", "setsu", 1000, "setsu")));
+
+            var match = table.Matches[games.Games.Single().Match];
+            Assert.That((table.PlayerKeys[match.A], table.PlayerKeys[match.B]), Is.EqualTo(("mada", "setsu")));
+            Assert.That((match.Winner, match.Day), Is.EqualTo(((byte)2, MatchTable.Day(new DateTime(2026, 9, 1)))));
+        }
+
+        [Test]
+        public void AGameWhosePlayersTheThreadDoesNotPairStaysWithItsMatch()
+        {
+            var table = ParserOutput.Table(
+                ParserOutput.Match("40", "SCL VI - Week 3", "mada", "setsu").Posted(2026, 9, 1),
+                ParserOutput.Match("41", "SCL VI - Week 4", "mada", "kor").Posted(2026, 9, 8),
+                ParserOutput.Match("40", "SCL VI - Week 3", "finchinator", "over", Server + "gen9ou-401").Posted(2026, 9, 4).WonBy(null)
+            );
+            var games = new ScoutedGames(table);
+
+            // Mada played Kor, whom another thread pairs with Mada.
+            games.AddThread("40", Teams(("gen9ou-401", "Mada", "Kor", 1000, "Kor")));
+
+            Assert.That(games.Games.Single().Match, Is.EqualTo(MatchOf(table, "40", "finchinator")));
+        }
+
         [Test]
         public void AnAltIsThePlayerItPlaysForAcrossTheGames()
         {
