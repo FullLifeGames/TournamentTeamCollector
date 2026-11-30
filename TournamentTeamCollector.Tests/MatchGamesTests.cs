@@ -93,6 +93,29 @@ namespace TournamentTeamCollector.Tests
             Assert.That((game.Team1, game.Team2, games.Teams.Count), Is.EqualTo((0, 1, 2)));
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AReplayInAnArchiveWhoseFirstPostIsEditedIsAGameOfTheTournamentsOwnCollection(bool archiveFirst)
+        {
+            // "SV OU Official Tournament Replays" adds the replays of every official OU tournament to its first post of
+            // 2023, so the parser dates them 2023; the battle was in 2026.
+            var table = ParserOutput.Table(
+                ParserOutput.Match("30", "SV OU Official Tournament Replays", "sirpeanutcronch", "soulwind", Server + "gen9ou-968633").Posted(2023, 3, 25),
+                ParserOutput.Match("31", "SCL VI - Replays", "sirpeanutcronch", "soulwind", Server + "gen9ou-968633").Posted(2026, 8, 30)
+            );
+            var games = new ScoutedGames(table);
+            var played = (int)new DateTimeOffset(2026, 8, 30, 20, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds();
+            var teams = Teams(("gen9ou-968633", "sirpeanutcronch", "SOULWIND", played, "sirpeanutcronch"));
+
+            foreach (var thread in archiveFirst ? new[] { "30", "31" } : ["31", "30"])
+            {
+                games.AddThread(thread, teams);
+            }
+            games.Complete();
+
+            Assert.That(games.Games.Single().Match, Is.EqualTo(MatchOf(table, "31", "sirpeanutcronch")));
+        }
+
         [Test]
         public void AReplayLinkedByTwoMatchesIsAGameOfTheMatchWhosePlayersPlayedIt()
         {

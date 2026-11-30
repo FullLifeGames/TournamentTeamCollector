@@ -73,6 +73,35 @@ namespace TournamentTeamCollector.Tests
         }
 
         [Test]
+        public void AThreadNamedByTheInitialsOfATournamentInItsForumIsPartOfIt()
+        {
+            var table = ParserOutput.Table(
+                ParserOutput.Match("3787639", "Smogon Champions League VI - Week 1", "a", "b", Replay + "1").Posted(2026, 8, 30),
+                ParserOutput.Match("3787640", "SCL VI - Replays", "a", "b", Replay + "1").Posted(2026, 8, 30),
+                // The replay thread may be the oldest thread: the Tournament still has the full name.
+                ParserOutput.Match("3769000", "SPL XVII - Replays and Usage Stats", "c", "d", Replay + "2").Posted(2026, 1, 10),
+                ParserOutput.Match("3769001", "Smogon Premier League XVII - Week 1", "c", "d", Replay + "2").Posted(2026, 1, 12),
+                ParserOutput.Match("3769500", "SPL XVII - Replays", "e", "f", Replay + "3").Posted(2026, 2, 1)
+            );
+            var forums = Forums(
+                ("3787639", "tournaments.34"),
+                ("3787640", "tournaments.34"),
+                ("3769000", "smogon-premier-league.130"),
+                ("3769001", "smogon-premier-league.130"),
+                ("3769500", "off-topic.1"));
+
+            var (tournaments, _) = Derive(table, forums, Rules());
+
+            string[] RoundsOf(string id) =>
+                [.. tournaments.Single(t => t.Id == id).Threads.Select(entry => $"{table.Threads[entry.Thread].Id} {entry.Round}")];
+            Assert.That(tournaments.Select(t => t.Id), Is.EquivalentTo(new[] { "smogon-champions-league-vi", "smogon-premier-league-xvii", "spl-xvii" }));
+            Assert.That(RoundsOf("smogon-champions-league-vi"), Is.EqualTo(new[] { "3787639 Week 1", "3787640 Replays" }));
+            Assert.That(RoundsOf("smogon-premier-league-xvii"), Is.EqualTo(new[] { "3769000 Replays and Usage Stats", "3769001 Week 1" }));
+            Assert.That(tournaments.Single(t => t.Id == "smogon-premier-league-xvii").Name, Is.EqualTo("Smogon Premier League XVII"));
+            Assert.That(RoundsOf("spl-xvii"), Is.EqualTo(new[] { "3769500 Replays" }), "in another forum");
+        }
+
+        [Test]
         public void TheSameNameMonthsApartIsAnotherTournamentAndGetsTheYearItStarted()
         {
             var first = new[]

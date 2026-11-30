@@ -218,11 +218,20 @@ namespace TournamentTeamCollector
         /// <summary>
         /// The Match a Game belongs to, among the matches that link its replay in this thread or in threads not yet scouted
         /// (a thread scouted before would have taken it): first the match whose users have the Showdown names of the replay's
-        /// players, then a match of a round thread over one of a replay collection, then the earliest posted.
+        /// players, then a match of a round thread over one of a replay collection, then a collection's match posted after the
+        /// battle over one dated before it, then the earliest posted.
+        /// <para>
+        /// A collection's match dated before the battle comes from a post edited later: an archive like "SV OU Official
+        /// Tournament Replays" adds the replays of every official OU tournament to its first post, which keeps its date of
+        /// 2023. The tournament's own collection ("SCL VI - Replays") has the Game. Round threads are not ranked so: their
+        /// first post often gets the replays of the round added, and it is still their round.
+        /// </para>
         /// </summary>
         private int ChooseOwner(string replayKey, int thread, Replay replay, bool onlyThisThread)
         {
             var alts = (replay.Players ?? []).Where(name => !string.IsNullOrWhiteSpace(name)).Select(TournamentNames.ShowdownId).ToHashSet();
+            // A day of slack: post dates and upload times may be in other time zones.
+            var lastDayBeforeBattle = replay.UploadTime > 0 ? (int)(replay.UploadTime / 86400) - 2 : -1;
             var best = NoOwner;
             (int Fit, int Collection, int Day, long ThreadId, int Index) bestRank = default;
             foreach (var candidate in _matches.Candidates(replayKey))
@@ -241,7 +250,10 @@ namespace TournamentTeamCollector
                     }
                 }
                 var threadEntry = _matches.Threads[match.Thread];
-                var rank = (-fit, threadEntry.IsCollection ? 1 : 0, match.Day < 0 ? int.MaxValue : match.Day, threadEntry.NumericId, candidate);
+                var collection = !threadEntry.IsCollection ? 0
+                    : match.Day >= 0 && match.Day <= lastDayBeforeBattle ? 2
+                    : 1;
+                var rank = (-fit, collection, match.Day < 0 ? int.MaxValue : match.Day, threadEntry.NumericId, candidate);
                 if (best == NoOwner || rank.CompareTo(bestRank) < 0)
                 {
                     best = candidate;
