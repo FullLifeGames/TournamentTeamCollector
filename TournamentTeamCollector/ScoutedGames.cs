@@ -17,9 +17,13 @@ namespace TournamentTeamCollector
     /// </summary>
     public sealed class ScoutedGames
     {
-        /// <summary>A Game: one replay that still exists, of one Match.</summary>
+        /// <summary>
+        /// A Game: one replay that still exists, of one Match. <paramref name="Details"/> is encoded by
+        /// <see cref="GameDetailsCodec"/>, null while the Game's replay was not read by a scouter that reads them.
+        /// </summary>
         public readonly record struct GameEntry(
-            int Match, int Link, int Format, int UploadTime, int Alt1, int Alt2, byte Winner, int Team1, int Team2, int Views, int Rating);
+            int Match, int Link, int Format, int UploadTime, int Alt1, int Alt2, byte Winner, int Team1, int Team2, int Views, int Rating,
+            int[]? Details = null);
 
         private const int NoOwner = -1;
 
@@ -290,7 +294,7 @@ namespace TournamentTeamCollector
                 : 0;
             return new GameEntry(
                 match, position, format, replay.UploadTime, Alts.Intern(alt1 ?? ""), Alts.Intern(alt2 ?? ""), (byte)winner,
-                team1, team2, Math.Max(0, replay.Views), Math.Max(0, replay.Rating ?? 0));
+                team1, team2, Math.Max(0, replay.Views), Math.Max(0, replay.Rating ?? 0), GameDetailsCodec.Encode(replay.Details, this));
         }
 
         private static bool SameShowdownName(string a, string? b) =>

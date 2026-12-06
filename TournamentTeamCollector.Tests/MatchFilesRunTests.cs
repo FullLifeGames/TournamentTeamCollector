@@ -87,7 +87,7 @@ namespace TournamentTeamCollector.Tests
             Assert.That(await Collector.RunAsync(_options, _server), Is.EqualTo(ExitCodes.Done));
 
             Assert.That(Directory.GetFileSystemEntries(_options.OutputDirectory).Select(Path.GetFileName),
-                Is.EquivalentTo(new[] { "output.json", "outputJustThreads.json", "newOutput.json", "Tournaments", "Matches", ScoutedTournaments.FileName }));
+                Is.EquivalentTo(new[] { "output.json", "outputJustThreads.json", "newOutput.json", "Tournaments", "Matches", ScoutedTournaments.FileName, GameDetailsFile.Folder }));
             Assert.That(Directory.GetFileSystemEntries(Out("Matches"), "*", SearchOption.AllDirectories).Select(path => Path.GetRelativePath(Out("Matches"), path).Replace('\\', '/')),
                 Is.EquivalentTo(new[]
                 {
@@ -158,7 +158,7 @@ namespace TournamentTeamCollector.Tests
             var teams = (JArray)file["teams"]!;
             foreach (var game in games)
             {
-                Assert.That(game, Has.Count.EqualTo(11));
+                Assert.That(game, Has.Count.EqualTo(12));
                 Assert.That(((int)game[2]! - UploadTime) % 3600, Is.Zero);
                 Assert.That(((string?)game[3], (string?)game[4], (int)game[5]!), Is.EqualTo(("pitfire", "chansey and lulu", 2)), "the replay's winner");
                 Assert.That((int)game[8]!, Is.EqualTo(1), "Pitfire, Player a, played side 1 as pitfire");
@@ -169,6 +169,10 @@ namespace TournamentTeamCollector.Tests
 
             var species = file["species"]!.Values<string>().ToList();
             var moves = file["moves"]!.Values<string>().ToList();
+            foreach (var game in games)
+            {
+                AssertDetailsOfTheFixture(file, (JArray)game[11]!);
+            }
             Assert.That(games.SelectMany(game => new[] { (int)game[6]!, (int)game[7]! }).Distinct().Count(), Is.EqualTo(teams.Count), "only the Teams of its Games");
             foreach (var team in teams)
             {
@@ -193,6 +197,53 @@ namespace TournamentTeamCollector.Tests
                 mon[4]!.Select(move => Name("moves", move)!), (int)mon[5]! == 1, mon.Count() > 6 ? mon[6]!.Select(other => Name("species", other)!) : []))));
             Assert.That(written.ToHashSet(), Is.EquivalentTo(TeamsOfOutput("3700001")));
             Assert.That(string.Join(" ", written), Does.Contain("Deoxys-Speed|").And.Contain("Weezing-Galar|").And.Contain("|Deoxys"), "with the other names of a form");
+        }
+
+        /// <summary>The details of the fixture's Game: pitfire forfeited on turn 21, with one Pokémon left.</summary>
+        private static void AssertDetailsOfTheFixture(JObject file, JArray details)
+        {
+            var species = file["species"]!.Values<string>().ToList();
+            var teras = file["teras"]!.Values<string>().ToList();
+            List<string?> Names(JToken names) => names.Select(name => species[(int)name]).ToList();
+            List<(string?, int)> Faints(JToken faints) => faints.Select(faint => (species[(int)faint[0]!], (int)faint[1]!)).ToList();
+
+            Assert.That(((int)details[0]!, GameDetailsCodec.Ends[(int)details[1]!], (int)details[2]!), Is.EqualTo((21, "forfeit", 1)), "turns, end, team preview");
+            Assert.That(details, Has.Count.EqualTo(5));
+            var (side1, side2) = (details[3]!, details[4]!);
+            Assert.That(Names(side1[0]!), Is.EqualTo(new[] { "Deoxys-Speed" }));
+            Assert.That(Names(side2[0]!), Is.EqualTo(new[] { "Gholdengo" }));
+            Assert.That(Names(side1[1]!), Is.EquivalentTo(new[] { "Deoxys-Speed", "Iron Moth", "Great Tusk", "Gholdengo", "Walking Wake", "Raging Bolt" }));
+            Assert.That(Names(side2[1]!), Is.EquivalentTo(new[] { "Gholdengo", "Alomomola", "Dragonite", "Great Tusk", "Weezing-Galar", "Latios" }));
+            Assert.That(Faints(side1[2]!), Is.EqualTo(new[] { ("Deoxys-Speed", 1), ("Iron Moth", 5), ("Gholdengo", 9), ("Walking Wake", 16), ("Raging Bolt", 19) }));
+            Assert.That(Faints(side2[2]!), Is.EqualTo(new[] { ("Weezing-Galar", 11), ("Latios", 18) }));
+            Assert.That(side1, Has.Count.EqualTo(3), "no Terastallization");
+            Assert.That((species[(int)side2[3]![0]!], teras[(int)side2[3]![1]!], (int)side2[3]![2]!), Is.EqualTo(("Latios", "Steel", 12)));
+        }
+
+        [Test]
+        public async Task GamesOfAnOlderScouterHaveNoDetailsUntilTheCatchUpReadsThem()
+        {
+            Assert.That(await Collector.RunAsync(_options, _server), Is.EqualTo(ExitCodes.Done));
+            Assert.That(await Collector.RunAsync(_options, _server), Is.EqualTo(ExitCodes.Done));
+            // The outputs as an older scouter left them: teams without Game details.
+            var scouted = JsonFile.Read(Out(ScoutedTournaments.FileName));
+            scouted["Version"] = $"{ScoutedTournaments.TeamsVersion}+an older scouter";
+            File.WriteAllText(Out(ScoutedTournaments.FileName), scouted.ToString());
+            Directory.Delete(Out(GameDetailsFile.Folder), true);
+            TestFiles.ForgetReplays(_options);
+            var requests = _server.Requests.Count;
+
+            Assert.That(await Collector.RunAsync(_options, _server), Is.EqualTo(ExitCodes.Done));
+
+            Assert.That(_server.Requests, Has.Count.EqualTo(requests));
+            Assert.That(Read("Formats/gen9ou.json")["games"]!.Select(game => game.Count()), Is.All.EqualTo(11), "details not read yet");
+
+            _options.CatchUpRequests = 10;
+            Assert.That(await Collector.RunAsync(_options, _server), Is.EqualTo(ExitCodes.Done));
+
+            var file = Read("Formats/gen9ou.json");
+            Assert.That(file["games"]!.Select(game => game.Count()), Is.All.EqualTo(12));
+            AssertDetailsOfTheFixture(file, (JArray)file["games"]![0]![11]!);
         }
 
         /// <summary>The Teams of a thread as output.json has them, in the words of <see cref="Describe"/>.</summary>
@@ -252,7 +303,7 @@ namespace TournamentTeamCollector.Tests
 
             Assert.That((int?)Read("index.json")["v"], Is.EqualTo(1));
             Assert.That(Directory.GetFileSystemEntries(_options.OutputDirectory).Select(Path.GetFileName),
-                Is.EquivalentTo(new[] { "output.json", "outputJustThreads.json", "newOutput.json", "Tournaments", "Matches", ScoutedTournaments.FileName }));
+                Is.EquivalentTo(new[] { "output.json", "outputJustThreads.json", "newOutput.json", "Tournaments", "Matches", ScoutedTournaments.FileName, GameDetailsFile.Folder }));
         }
 
         [TestCase(null)]

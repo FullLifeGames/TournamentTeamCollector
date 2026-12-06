@@ -7,7 +7,7 @@ namespace TournamentTeamCollector
     /// <summary>
     /// Writes the outputs of a run: output.json, outputJustThreads.json, newOutput.json and Tournaments/ with
     /// &lt;thread id&gt;.json, &lt;thread id&gt;.txt and outputJustThreads.json, Matches/ if the run asks for it, and
-    /// <see cref="ScoutedTournaments.FileName"/> for the next run if given.
+    /// <see cref="ScoutedTournaments.FileName"/> and GameDetails/ (<see cref="GameDetailsFile"/>) for the next run.
     /// <para>
     /// Tournaments are added one at a time, in the order of output.json (by thread name), and written right away, so a run
     /// holds the teams of one tournament instead of all of them (some 550,000 teams for all of Smogon's tournaments).
@@ -22,6 +22,7 @@ namespace TournamentTeamCollector
         private const string StagingFolder = ".output-new";
         private const string PreviousTournamentsFolder = ".Tournaments-previous";
         private const string PreviousMatchesFolder = ".Matches-previous";
+        private const string PreviousGameDetailsFolder = ".GameDetails-previous";
         private const string JustThreadsFileName = "outputJustThreads.json";
         private const string NewOutputFileName = "newOutput.json";
 
@@ -31,7 +32,8 @@ namespace TournamentTeamCollector
         private readonly string _directory;
         private readonly string _staging;
         private readonly string _stagingTournaments;
-        private readonly JsonSerializer _serializer = new();
+        private readonly string _stagingGameDetails;
+        private readonly JsonSerializer _serializer = GameDetailsFile.SiteSerializer();
         private readonly JsonTextWriter _output;
         private readonly JsonTextWriter _newOutput;
         private readonly MatchFileRun? _matchFiles;
@@ -54,6 +56,7 @@ namespace TournamentTeamCollector
                 Directory.Delete(_staging, true);
             }
             _stagingTournaments = Directory.CreateDirectory(Path.Combine(_staging, TournamentsFolder)).FullName;
+            _stagingGameDetails = Directory.CreateDirectory(Path.Combine(_staging, GameDetailsFile.Folder)).FullName;
             _output = OpenObject(Path.Combine(_staging, RunOptions.OutputFileName));
             _newOutput = OpenObject(Path.Combine(_staging, NewOutputFileName));
         }
@@ -77,6 +80,7 @@ namespace TournamentTeamCollector
                 tournament.ScoutingResult.Outputs = OutputPrinter.PrintObject(request, teams);
                 Serialize(Path.Combine(_stagingTournaments, $"{tournament.Id}.json"), tournament.ScoutingResult);
                 await File.WriteAllTextAsync(Path.Combine(_stagingTournaments, $"{tournament.Id}.txt"), OutputPrinter.Print(request, teams)).ConfigureAwait(false);
+                GameDetailsFile.Write(Path.Combine(_stagingGameDetails, $"{tournament.Id}.json"), teams);
                 Teams += teams.Count();
             }
 
@@ -108,7 +112,11 @@ namespace TournamentTeamCollector
             {
                 File.Move(Path.Combine(_staging, file), Path.Combine(_directory, file), overwrite: true);
             }
-            var previous = new List<string>() { MoveIntoPlace(TournamentsFolder, PreviousTournamentsFolder) };
+            var previous = new List<string>()
+            {
+                MoveIntoPlace(TournamentsFolder, PreviousTournamentsFolder),
+                MoveIntoPlace(GameDetailsFile.Folder, PreviousGameDetailsFolder),
+            };
             if (_matchFiles != null)
             {
                 previous.Add(MoveIntoPlace(MatchFiles.Folder, PreviousMatchesFolder));

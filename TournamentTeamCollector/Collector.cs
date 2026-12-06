@@ -84,7 +84,9 @@ namespace TournamentTeamCollector
                 replayServer ?? PoliteHttpMessageHandler.CreatePlainHttpHandler()
             );
             using var guard = new ReplayRequestGuard(replayCache, options.MaxRequests, options.MissingReplayRecheck, polite);
-            using var client = new HttpClient(guard) { Timeout = TimeSpan.FromMinutes(30) };
+            using var logStore = options.LogDatabasePath is string logPath ? new ReplayLogStore(logPath) : null;
+            using var logs = logStore is null ? null : new ReplayLogHandler(logStore, guard);
+            using var client = new HttpClient((HttpMessageHandler?)logs ?? guard) { Timeout = TimeSpan.FromMinutes(30) };
             client.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
             ShowdownReplayScouter.Core.Util.Common.HttpClient = client;
             try
@@ -112,6 +114,10 @@ namespace TournamentTeamCollector
             finally
             {
                 Console.WriteLine(guard);
+                if (logs != null)
+                {
+                    Console.WriteLine(logs);
+                }
                 Console.WriteLine(polite.Statistics);
                 ShowdownReplayScouter.Core.Util.Common.HttpClient = null!;
             }
@@ -187,12 +193,13 @@ namespace TournamentTeamCollector
             ReplayRequestGuard guard, ScoutedTournaments previous, ScoutedTournaments next)
         {
             var now = options.Clock.GetUtcNow();
+            var caughtUp = await CatchUpAsync(tournaments, scouter, options, guard, previous, now).ConfigureAwait(false);
             var count = 1;
             var takenOver = 0;
             foreach (var (id, tournament) in tournaments.OrderBy(kv => kv.Value.Name, OutputWriter.NameOrder))
             {
                 var progress = $"{tournament.Name} ({count}/{tournaments.Count})";
-                if (previous.TakeOver(id, tournament, options.OutputDirectory, now, next) is List<Team> previousTeams)
+                if (!caughtUp.Contains(id) && previous.TakeOver(id, tournament, options.OutputDirectory, now, next) is List<Team> previousTeams)
                 {
                     tournament.ScoutingResult = new ApiScoutingResult() { Teams = previousTeams };
                     takenOver++;
@@ -207,6 +214,55 @@ namespace TournamentTeamCollector
                 count++;
             }
             Console.WriteLine($"Took over {takenOver} tournaments from the last run, scouted {tournaments.Count - takenOver}");
+        }
+
+        /// <summary>
+        /// Scouts the tournaments whose teams an older ShowdownReplayScouter made, newest first, until
+        /// <see cref="RunOptions.CatchUpRequests"/> requests are sent, and returns them: their replays are then in the replay
+        /// database as the current scouter reads them, with the Game details, and the run scouts them from there in the
+        /// order of output.json instead of taking them over. The results are not kept: a run holds the teams of one
+        /// tournament at a time.
+        /// </summary>
+        private static async Task<HashSet<string>> CatchUpAsync(Dictionary<string, ThreadWithReplays> tournaments, Scouter scouter, RunOptions options,
+            ReplayRequestGuard guard, ScoutedTournaments previous, DateTimeOffset now)
+        {
+            var caughtUp = new HashSet<string>(StringComparer.Ordinal);
+            var behind = previous.Behind(tournaments, now);
+            if (behind.Count == 0)
+            {
+                return caughtUp;
+            }
+            var stop = guard.StopToken;
+            var sent = guard.Sent;
+            foreach (var id in behind)
+            {
+                if (guard.Sent - sent >= options.CatchUpRequests)
+                {
+                    break;
+                }
+                var tournament = tournaments[id];
+                Console.WriteLine($"Catching up the {tournament.Replays.Count} replays of: {tournament.Name}");
+                try
+                {
+                    foreach (var chunk in tournament.Replays.Chunk(ReplaysPerScoutingCall))
+                    {
+                        await scouter.ScoutReplaysAsync(new ScoutingRequest()
+                        {
+                            Links = chunk.Select(replay => new Uri(replay)).ToList(),
+                            MaxConcurrentReplayAnalysis = options.MaxConcurrentReplayAnalysis,
+                            Grouped = false,
+                        }, stop).ConfigureAwait(false);
+                    }
+                    caughtUp.Add(id);
+                }
+                catch (Exception e) when (!stop.IsCancellationRequested)
+                {
+                    Console.Error.WriteLine($"Error on thread: {tournament.Name}: {e.Message}");
+                }
+            }
+            Console.WriteLine($"Caught up {caughtUp.Count} tournaments of an older ShowdownReplayScouter with {guard.Sent - sent} requests; "
+                + $"{behind.Count - caughtUp.Count} are taken over as they are, until a later run catches them up");
+            return caughtUp;
         }
 
         /// <summary>
