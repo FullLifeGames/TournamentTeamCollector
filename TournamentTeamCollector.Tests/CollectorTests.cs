@@ -100,7 +100,24 @@ namespace TournamentTeamCollector.Tests
             Assert.That(newOutput["3700001"]!["ScoutingResult"]!["Outputs"], Is.Not.Null.And.Not.Empty);
 
             Assert.That(Directory.GetFileSystemEntries(_options.OutputDirectory).Select(Path.GetFileName),
-                Is.EquivalentTo(new[] { "output.json", "outputJustThreads.json", "newOutput.json", "Tournaments", ScoutedTournaments.FileName }));
+                Is.EquivalentTo(new[] { "output.json", "outputJustThreads.json", "newOutput.json", "Tournaments", ScoutedTournaments.FileName, GameDetailsFile.Folder }));
+        }
+
+        [Test]
+        public async Task KeepsTheGameDetailsOutOfTheOutputsForTheSite()
+        {
+            Assert.That(await Collector.RunAsync(_options, _server), Is.EqualTo(ExitCodes.Done));
+
+            foreach (var file in new[] { "output.json", "newOutput.json", "Tournaments/3700001.json" })
+            {
+                Assert.That(File.ReadAllText(Out(file)), Does.Contain("smogtours-gen9ou-848010").And.Not.Contain("Details"), file);
+            }
+            var details = JsonFile.Read(Out("GameDetails/3700001.json"));
+            Assert.That(details.Properties().Select(p => p.Name), Is.EqualTo(new[] { "smogtours-gen9ou-848010" }));
+            var game = details["smogtours-gen9ou-848010"]!;
+            Assert.That(((int)game["Turns"]!, (string?)game["End"], (string?)game["Winner"], (bool)game["TeamPreview"]!), Is.EqualTo((21, "forfeit", "p2", true)));
+            Assert.That(game["Sides"]!.Select(side => (string?)side["Leads"]![0]), Is.EqualTo(new[] { "Deoxys-Speed", "Gholdengo" }));
+            Assert.That(File.Exists(Out("GameDetails/3700002.json")), Is.False, "its only replay is gone");
         }
 
         [Test]
@@ -200,6 +217,71 @@ namespace TournamentTeamCollector.Tests
 
             _options.Clock = new MovedClock(_options.MissingReplayRecheck + TimeSpan.FromDays(1));
             Assert.That(await RunWithoutTheReplaysAsync(), Is.EquivalentTo(new[] { Replay + ".json", GoneReplay + ".json", OtherGoneReplay + ".json" }));
+        }
+
+        [Test]
+        public async Task ANewScouterReadsTheStoredReplaysInsteadOfTheServer()
+        {
+            _options.LogDatabasePath = _dir.File("ShowdownReplayLogs.db");
+            Assert.That(await Collector.RunAsync(_options, _server), Is.EqualTo(ExitCodes.Done));
+            Assert.That(_server.Requests, Has.Count.EqualTo(3));
+            // As after a new scouter: no analysed replay is of use, and every tournament is scouted again.
+            File.Delete(Out(ScoutedTournaments.FileName));
+
+            Assert.That(await RunWithoutTheReplaysAsync(), Is.EquivalentTo(new[] { GoneReplay + ".json", OtherGoneReplay + ".json" }), "only the replays the server did not send");
+
+            Assert.That(JObject.Parse(File.ReadAllText(Out("output.json")))["3700001"]!["Teams"], Has.Count.EqualTo(2));
+            Assert.That(File.Exists(Out("GameDetails/3700001.json")), Is.True);
+        }
+
+        private Dictionary<string, string?> Scouters() =>
+            ((JObject)Scouted()["Tournaments"]!).Properties().ToDictionary(p => p.Name, p => (string?)p.Value["Scouter"]);
+
+        [Test]
+        public async Task TheTeamsOfAnOlderScouterAreTakenOverUntilTheCatchUpGetsToThemNewestFirst()
+        {
+            const string ThirdReplay = Replay + "3";
+            _server.Serve(ThirdReplay + ".json", File.ReadAllText(Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "smogtours-gen9ou-848010.json")));
+            ParserOutput.Write(_options.MatchesPath!, ParserOutput.Users(
+                ParserOutput.Match("3700001", "Test Open - Round 1", "pitfire", "chansey and lulu", Replay, GoneReplay),
+                ParserOutput.Match("3700002", "Another Cup - Finals", "Alice", "Bob", OtherGoneReplay),
+                ParserOutput.Match("3700003", "Third Cup - Finals", "Alice", "Bob", ThirdReplay)
+            ));
+            await ScoutTwiceAsync();
+            var scouted = Scouted();
+            scouted["Version"] = $"{ScoutedTournaments.TeamsVersion}+an older scouter";
+            File.WriteAllText(Out(ScoutedTournaments.FileName), scouted.ToString());
+            _options.CatchUpRequests = 1;
+
+            // Each run scouts the newest tournaments again until it has sent the requests it may, and takes over the others.
+            Assert.That(await RunWithoutTheReplaysAsync(), Is.EqualTo(new[] { ThirdReplay + ".json" }));
+            Assert.That(Scouters(), Is.EquivalentTo(new Dictionary<string, string?>()
+            {
+                ["3700001"] = "an older scouter",
+                ["3700002"] = "an older scouter",
+                ["3700003"] = null,
+            }));
+            Assert.That(JObject.Parse(File.ReadAllText(Out("output.json"))).Properties().Select(p => p.Value["Teams"]!.Count()), Is.EqualTo(new[] { 0, 2, 2 }), "taken over or scouted, all teams are there");
+            Assert.That(await RunWithoutTheReplaysAsync(), Is.EqualTo(new[] { OtherGoneReplay + ".json" }));
+            // A tournament is scouted whole, also when it needs more requests than are left.
+            Assert.That(await RunWithoutTheReplaysAsync(), Is.EquivalentTo(new[] { Replay + ".json", GoneReplay + ".json" }));
+
+            Assert.That(await RunWithoutTheReplaysAsync(), Is.Empty);
+            Assert.That(Scouters().Values, Is.All.Null);
+            Assert.That((string?)Scouted()["Version"], Is.EqualTo(ScoutedTournaments.CurrentVersion));
+        }
+
+        [Test]
+        public async Task WithoutCatchUpTheTeamsOfAnOlderScouterStay()
+        {
+            await ScoutTwiceAsync();
+            var scouted = Scouted();
+            scouted["Version"] = $"{ScoutedTournaments.TeamsVersion}+an older scouter";
+            File.WriteAllText(Out(ScoutedTournaments.FileName), scouted.ToString());
+
+            Assert.That(await RunWithoutTheReplaysAsync(), Is.Empty);
+            Assert.That(await RunWithoutTheReplaysAsync(), Is.Empty);
+            Assert.That(Scouters().Values, Is.All.EqualTo("an older scouter"));
         }
 
         [Test]

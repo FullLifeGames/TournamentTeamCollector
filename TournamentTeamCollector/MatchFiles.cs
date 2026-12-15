@@ -267,6 +267,16 @@ namespace TournamentTeamCollector
                     species.Index(name);
                 }
             }
+            foreach (var group in groups)
+            {
+                foreach (var game in Games(games, order, group))
+                {
+                    if (game.Details is int[] details)
+                    {
+                        IndexDetails(GameDetailsCodec.Decode(details), species, teras);
+                    }
+                }
+            }
 
             WriteJson(path, json =>
             {
@@ -343,6 +353,10 @@ namespace TournamentTeamCollector
                         json.WriteValue(alts.SideOfA(game, match));
                         json.WriteValue(game.Views);
                         json.WriteValue(game.Rating);
+                        if (game.Details is int[] details)
+                        {
+                            WriteDetails(json, GameDetailsCodec.Decode(details), species, teras);
+                        }
                         json.WriteEndArray();
                     }
                 }
@@ -371,6 +385,62 @@ namespace TournamentTeamCollector
                 json.WriteEndArray();
                 json.WriteEndObject();
             });
+        }
+
+        private static void IndexDetails(GameDetailsCodec.Details details, LocalTable species, LocalTable teras)
+        {
+            foreach (var side in new[] { details.Side1, details.Side2 })
+            {
+                foreach (var name in side.Leads.Concat(side.Brought).Concat(side.Faints.Select(faint => faint.Species)).Append(side.TeraSpecies))
+                {
+                    species.Index(name);
+                }
+                teras.Index(side.TeraType);
+            }
+        }
+
+        /// <summary>
+        /// The details of a Game: <c>[turns, end, team preview, side 1, side 2]</c>, a side
+        /// <c>[[leads], [brought], [[fainted, turn]]]</c> followed by <c>[species, tera, turn]</c> if it terastallized.
+        /// </summary>
+        private static void WriteDetails(JsonWriter json, GameDetailsCodec.Details details, LocalTable species, LocalTable teras)
+        {
+            json.WriteStartArray();
+            json.WriteValue(details.Turns);
+            json.WriteValue(details.End);
+            json.WriteValue(details.TeamPreview ? 1 : 0);
+            foreach (var side in new[] { details.Side1, details.Side2 })
+            {
+                json.WriteStartArray();
+                foreach (var names in new[] { side.Leads, side.Brought })
+                {
+                    json.WriteStartArray();
+                    foreach (var name in names)
+                    {
+                        json.WriteValue(species.Find(name));
+                    }
+                    json.WriteEndArray();
+                }
+                json.WriteStartArray();
+                foreach (var faint in side.Faints)
+                {
+                    json.WriteStartArray();
+                    json.WriteValue(species.Find(faint.Species));
+                    json.WriteValue(faint.Turn);
+                    json.WriteEndArray();
+                }
+                json.WriteEndArray();
+                if (side.TeraType >= 0 || side.TeraSpecies >= 0)
+                {
+                    json.WriteStartArray();
+                    json.WriteValue(species.Find(side.TeraSpecies));
+                    json.WriteValue(teras.Find(side.TeraType));
+                    json.WriteValue(side.TeraTurn);
+                    json.WriteEndArray();
+                }
+                json.WriteEndArray();
+            }
+            json.WriteEndArray();
         }
 
         /// <summary>Global positions of one file's table entries, numbered in the order the file first uses them.</summary>

@@ -18,8 +18,21 @@ namespace TournamentTeamCollector
         public string ReplayDatabasePath { get; set; } = "ShowdownReplayScouter.db";
 
         /// <summary>
-        /// Folder that receives output.json, outputJustThreads.json, newOutput.json, Tournaments/, Matches/ and
-        /// <see cref="ScoutedTournaments.FileName"/>.
+        /// The replays as the server sent them (<see cref="ReplayLogStore"/>), so that a new ShowdownReplayScouter reads them
+        /// from there instead of from the server; null keeps none. The program turns it on.
+        /// </summary>
+        public string? LogDatabasePath { get; set; }
+
+        /// <summary>
+        /// Requests a run may send to scout again, newest first, the tournaments whose teams an older ShowdownReplayScouter
+        /// made (<see cref="ScoutedTournaments.Behind"/>); the others are taken over as they are, until a later run gets to
+        /// them. 0 takes them all over. A tournament is scouted whole, so the last one can go over the number.
+        /// </summary>
+        public int CatchUpRequests { get; set; }
+
+        /// <summary>
+        /// Folder that receives output.json, outputJustThreads.json, newOutput.json, Tournaments/, Matches/,
+        /// <see cref="ScoutedTournaments.FileName"/> and <see cref="GameDetailsFile.Folder"/>/.
         /// </summary>
         public string OutputDirectory { get; set; } = ".";
 
