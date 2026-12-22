@@ -93,6 +93,7 @@ namespace TournamentTeamCollector.Tests
                 {
                     "index.json", "tournaments.json", "players.json", "Formats", "Formats/gen9ou.json", "Formats/gen8ou.json",
                     "Tournaments", "Tournaments/test-open.json", "Tournaments/another-cup.json",
+                    "Players", "Players/pitfire.json", "Players/cl~20main.json",
                 }));
             foreach (var file in Directory.GetFiles(Out("Matches"), "*.json", SearchOption.AllDirectories))
             {
@@ -135,6 +136,9 @@ namespace TournamentTeamCollector.Tests
                 Assert.That((string?)file["formats"]![0], Is.EqualTo(format));
                 AssertMatchOfRoundOne(file);
             }
+            // A Player's file holds the Match too, with the same tables.
+            AssertMatchOfRoundOne(Read("Players/pitfire.json"));
+            AssertMatchOfRoundOne(Read("Players/cl~20main.json"));
             var openFile = Read("Tournaments/test-open.json");
             AssertMatchOfRoundOne(openFile);
             Assert.That((string?)openFile["formats"]![0], Is.EqualTo("gen9ou"), "in the order the file uses them");
