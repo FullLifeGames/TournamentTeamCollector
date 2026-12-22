@@ -301,5 +301,70 @@ namespace TournamentTeamCollector.Tests
             Assert.That(Read("Formats/gen8ou.json")["matches"], Has.Count.EqualTo(1));
             Assert.That(Read("Formats/gen9ou.json")["matches"], Has.Count.EqualTo(2));
         }
+
+        [Test]
+        public void APlayerFileHoldsThePlayersMatchesOfAllFormatsAndTournamentsAndNothingElse()
+        {
+            using var dir = new TempDirectory();
+            // Longer than a file name may be, once its letters are escaped.
+            var longKey = new string('é', 50);
+            var table = ParserOutput.Table(
+                ParserOutput.Match("1", "Gen Cup - Finals", "mada", "setsu", Server + "gen9ou-102", Server + "gen8ou-101").Posted(2025, 1, 1),
+                ParserOutput.Match("1", "Gen Cup - Finals", "kor", longKey, Server + "gen9ou-104").Posted(2025, 1, 2),
+                ParserOutput.Match("2", "Other Cup - Finals", "kor", "mada", Server + "gen7ou-105").Posted(2024, 1, 2)
+            );
+            File.WriteAllText(dir.File("categories.json"), """{ "categories": ["Other"], "fallback": "Other" }""");
+            var rules = CategoryRules.Load(dir.File("categories.json"));
+            var (tournaments, tournamentOfThread) = TournamentGrouping.Derive(table, null, rules, new Overrides());
+            var games = new ScoutedGames(table);
+            games.AddThread("1", Teams(
+                ("gen9ou-102", "Mada", "Setsu", 2000, "Setsu"), ("gen8ou-101", "Mada", "Setsu", 1000, "Mada"),
+                ("gen9ou-104", "Kor", "Long", 4000, "Kor")));
+            games.AddThread("2", Teams(("gen7ou-105", "Kor", "Mada", 500, "Kor")));
+
+            MatchFiles.Write(dir.File("Matches"), games, tournaments, tournamentOfThread, rules, new Overrides(), DateTime.UtcNow);
+
+            JObject Read(string path) => JsonFile.Read(dir.File(Path.Combine("Matches", path)));
+            // Each Match as its two Players and its replays, read through the tables of the file.
+            List<string> Matches(JObject file) => file["matches"]!.Select(match =>
+                $"{file["players"]![(int)match[1]!]![0]} vs {file["players"]![(int)match[2]!]![0]}: "
+                + string.Join(" ", match[5]!.Select(game => (string?)file["games"]![(int)game]![0]))).ToList();
+
+            var mada = Read("Players/mada.json");
+            Assert.That(Matches(mada), Is.EqualTo(new[] { "kor vs mada: gen7ou-105", "mada vs setsu: gen8ou-101 gen9ou-102" }), "by day, over all Tournaments");
+            Assert.That(mada["players"]!.Select(player => (string?)player[0]), Is.EquivalentTo(new[] { "kor", "mada", "setsu" }), "only those of the Matches");
+            Assert.That(mada["formats"]!.Values<string>(), Is.EquivalentTo(new[] { "gen7ou", "gen8ou", "gen9ou" }));
+            Assert.That(mada["games"], Has.Count.EqualTo(3));
+            Assert.That(mada["games"]!.SelectMany(game => new[] { (int)game[6]!, (int)game[7]! }).Distinct().Count(), Is.EqualTo(mada["teams"]!.Count()), "only the Teams of its Games");
+            Assert.That(Matches(Read("Players/setsu.json")), Is.EqualTo(new[] { "mada vs setsu: gen8ou-101 gen9ou-102" }));
+
+            Assert.That(Directory.GetFiles(dir.File("Matches/Players")).Select(Path.GetFileName),
+                Is.EquivalentTo(new[] { "mada.json", "setsu.json", "kor.json" }), "a key too long for a file name gets none");
+            Assert.That(Read("players.json")["players"]!.Select(player => (string?)player[0]), Does.Contain(longKey));
+        }
+
+        // The app names the files the same way (playerPath in src/tournament/files.ts of replay-scouter-app).
+        [TestCase("soulwind", "soulwind")]
+        [TestCase("a-b_c9", "a-b_c9")]
+        [TestCase("cl main", "cl~20main")]
+        [TestCase("éric", "~c3~a9ric")]
+        [TestCase("som/05", "som~2f05")]
+        [TestCase("..", "~2e~2e")]
+        [TestCase("sacri&#039;", "sacri~26~23039~3b")]
+        [TestCase("miyami~~~", "miyami~7e~7e~7e")]
+        [TestCase("Upper", "~55pper")]
+        [TestCase("白", "~e7~99~bd")]
+        public void NamesAPlayersFileByTheKey(string key, string name)
+        {
+            Assert.That(MatchFiles.PlayerFileName(key), Is.EqualTo(name));
+        }
+
+        [Test]
+        public void AKeyWhoseFileNameWouldBeTooLongGetsNone()
+        {
+            Assert.That(MatchFiles.PlayerFileName(new string('a', 200)), Has.Length.EqualTo(200));
+            Assert.That(MatchFiles.PlayerFileName(new string('a', 201)), Is.Null);
+            Assert.That(MatchFiles.PlayerFileName(new string('é', 34)), Is.Null);
+        }
     }
 }

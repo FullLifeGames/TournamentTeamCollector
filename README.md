@@ -36,7 +36,7 @@ After a complete run it writes into the working folder:
 - `outputJustThreads.json`: thread id to thread (id, name, locked)
 - `newOutput.json`: thread id to thread with replays and the scouting result including the formatted outputs
 - `Tournaments/<thread id>.json` and `Tournaments/<thread id>.txt` for each tournament, and `Tournaments/outputJustThreads.json`
-- `Matches/`: the Matches, Games and Teams grouped by Tournament and by Format, for the Tournament Teams view (see below)
+- `Matches/`: the Matches, Games and Teams grouped by Tournament, by Format and by Player, for the Tournament Teams view (see below)
 - `scouted-tournaments.json`: which tournaments the next run can take over, and which ShowdownReplayScouter made their teams if not the current one (not an output for the site)
 - `GameDetails/<thread id>.json`: the Game details of a tournament's replays (replay id to turns, end, leads, Pokémon brought, faints, Terastallization), which a run that takes the tournament over reads back (not an output for the site; the other outputs leave the details out and stay as they were)
 
@@ -51,12 +51,13 @@ The other outputs list teams per thread. `Matches/` keeps what they leave out (w
 - `index.json`: `{"v", "generated", "formats": [{"id", "name", "games", "matches", "lastDay"}]}`, every Format with a Game, most Games first.
 - `tournaments.json`: `{"v", "categories", "formats", "tournaments": [{"id", "name", "category", "year", "forum", "games", "formats": [[format, games]], "threads": [[thread id, Round, day of the first match post, matches, matches with a Game]]}]}`, every Tournament (also those without Games), newest first, threads oldest first. The Round is `""` when the thread is the whole Tournament.
 - `players.json`: `{"v", "formats", "players": [[key, name, [Alts], [[format, games]]]]}`, every Player with a Game; the key is the parser's user key, the name as written on Smogon, the Alts the Showdown names the Player used.
-- `Formats/<format id>.json` and `Tournaments/<tournament id>.json`: `{"v", "formats", "players": [[key, name]], "species", "items", "abilities", "teras", "moves", "teams", "games", "matches"}`.
+- `Formats/<format id>.json`, `Tournaments/<tournament id>.json` and `Players/<name>.json`: `{"v", "formats", "players": [[key, name]], "species", "items", "abilities", "teras", "moves", "teams", "games", "matches"}`.
   - A Team is the merged team of one thread as in `output.json`: up to six `[species, item, ability, tera, [moves], lead]`, followed by `[other names]` (species indices) when the scouter knows other names of the species: the base species of a form (`Landorus` for `Landorus-Therian`) and forms it took in a Game (`Necrozma-Ultra`). Nicknames are left out. `lead` is 1 if the scouter saw the Pokémon lead a Game of that thread. It knows the lead only when the replay shows no team preview (Gen 1 to 4); with team preview it is 0.
   - A Game is `[replay id, format, upload time, Alt of side 1, Alt of side 2, winner, Team of side 1, Team of side 2, side of Player a, views, rating]`: the winner by the replay (1, 2, 0 unknown), the side the Match's Player a played (1, 2, 0 unknown), views and rating 0 when unknown. It is followed by its details once a ShowdownReplayScouter of 1.16 or later read its replay; a Game without them was not read again yet.
   - The details of a Game are `[turns, end, team preview, side 1, side 2]`: the end 1 when the last Pokémon of a side fainted, 2 forfeit, 3 timer, 4 tie, 0 when the log shows no end; team preview 1 or 0. A side is `[[leads], [brought], [[fainted, turn]]]`, species indices of the Pokémon on the field when the first turn began, of those sent into battle at least once and of those that fainted with the turn, followed by `[species, tera, turn]` if the side terastallized. A Pokémon is named by the species it was brought as, as in the Teams; a form the team preview hid ("Urshifu-*") by the form it entered as.
   - A Match is `[thread id, Player a, Player b, winner, day of the match post, [Games]]`: the winner the thread names (1 = a, 2 = b, 0 none; a winner the parser only guessed, `"g": true` in its output, counts as none), its Games in the order they were played.
-  - Only replays that still exist are Games, and only Matches with a Game are listed. A Format file holds every Match with a Game in that Format, with all its Games (a best-of-three across generations is one Match); a Tournament file every Match of the Tournament.
+  - Only replays that still exist are Games, and only Matches with a Game are listed. A Format file holds every Match with a Game in that Format, with all its Games (a best-of-three across generations is one Match); a Tournament file every Match of the Tournament, a Player file every Match of the Player.
+  - The name of a Player file is the Player's key, in which each UTF-8 byte that is not `a-z`, `0-9`, `-` or `_` becomes `~` and its two hex digits (`som/05` is `som~2f05.json`). A key whose name would be longer than 200 characters gets no file; the app then reads the files of the Player's Formats. Without the Player files it had to do so for everyone: 61 files and 28 MB (compressed) for a Player whose own Matches are 0.2 MB.
 
 How it is derived:
 
@@ -88,7 +89,7 @@ How it is derived:
 }
 ```
 
-Both files are copied next to the program when it is built; a rule or override with an error stops the run before its first replay request. The run keeps the matches and the Games and Teams of all threads until the end, as small arrays of indices: on TournamentParser's output of 2026-11-17 the match table adds about 50 MB to the 105 MB the run holds anyway, and 270,000 Games with their Teams (simulated from the real replay links) about 70 MB. Writing the folder (some 6,000 files, 200 MB) takes about half a minute. It is written into the staging folder and moved into place with the other outputs.
+Both files are copied next to the program when it is built; a rule or override with an error stops the run before its first replay request. The run keeps the matches and the Games and Teams of all threads until the end, as small arrays of indices: on TournamentParser's output of 2026-11-17 the match table adds about 50 MB to the 105 MB the run holds anyway, and 270,000 Games with their Teams (simulated from the real replay links) about 70 MB. Writing the folder (some 28,000 files, 800 MB, half of it the Player files) takes a minute and a half. It is written into the staging folder and moved into place with the other outputs.
 
 Exit codes: 0 done, 1 error, 2 bot check, unexpected page or replay server refusing requests, 3 request limit reached, 64 usage.
 
