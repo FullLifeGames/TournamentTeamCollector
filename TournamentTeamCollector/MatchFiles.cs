@@ -1,17 +1,19 @@
 using Newtonsoft.Json;
 using System.Globalization;
+using System.Text;
 
 namespace TournamentTeamCollector
 {
     /// <summary>
     /// Writes Matches/, the files of the Tournament Teams search view: index.json (the Formats), tournaments.json (every
-    /// Tournament with its threads), players.json (every Player with Games), and one file per Format and per Tournament with
-    /// its Matches, Games and Teams. The web app only displays them, so everything it shows is derived here. The shapes are
-    /// version 1 of the contract with the app; each file carries <see cref="Version"/>.
+    /// Tournament with its threads), players.json (every Player with Games), and one file per Format, per Tournament and per
+    /// Player with its Matches, Games and Teams. The web app only displays them, so everything it shows is derived here. The
+    /// shapes are version 1 of the contract with the app; each file carries <see cref="Version"/>.
     /// <para>
     /// The files are JSON without indentation and with tables: a file names each Player, species or move once and refers to
     /// it by its position. A Format file holds every Match with a Game in the Format with all its Games, also those in other
-    /// Formats (a best-of-three across generations is one Match).
+    /// Formats (a best-of-three across generations is one Match). A Player file holds every Match of the Player, so that the
+    /// app reads one small file instead of the files of all Formats they played.
     /// </para>
     /// </summary>
     public static class MatchFiles
@@ -19,10 +21,37 @@ namespace TournamentTeamCollector
         public const string Folder = "Matches";
         public const string FormatsFolder = "Formats";
         public const string TournamentsFolder = "Tournaments";
+        public const string PlayersFolder = "Players";
         public const int Version = 1;
+
+        /// <summary>The longest name of a Player file, without its extension: file systems take 255 bytes.</summary>
+        private const int LongestPlayerFileName = 200;
 
         /// <summary>A Match with its Games, in the order the files list them.</summary>
         private readonly record struct MatchGames(int Match, int Start, int Count);
+
+        /// <summary>
+        /// The name of a Player's file, without its extension: the Player's key, in which each UTF-8 byte that is not a-z,
+        /// 0-9, "-" or "_" becomes "~" and its two hex digits ("cl~20main"). So it is a plain name on every disk and in an
+        /// address, and no two keys share one. Null for a key whose name would be too long: that Player gets no file, and the
+        /// app reads the files of their Formats. The app derives the name the same way.
+        /// </summary>
+        public static string? PlayerFileName(string key)
+        {
+            var name = new StringBuilder(key.Length);
+            foreach (var b in Encoding.UTF8.GetBytes(key))
+            {
+                if (b is >= (byte)'a' and <= (byte)'z' or >= (byte)'0' and <= (byte)'9' or (byte)'-' or (byte)'_')
+                {
+                    name.Append((char)b);
+                }
+                else
+                {
+                    name.Append('~').Append(b.ToString("x2", CultureInfo.InvariantCulture));
+                }
+            }
+            return name.Length <= LongestPlayerFileName ? name.ToString() : null;
+        }
 
         /// <summary>Writes all files of the folder into <paramref name="directory"/>, which must be empty or not exist.</summary>
         public static void Write(
@@ -61,12 +90,22 @@ namespace TournamentTeamCollector
             var matchesWithGames = new int[table.Threads.Count];
             var tournamentFormats = tournaments.Select(_ => new Dictionary<int, int>()).ToArray();
             var playerFormats = new Dictionary<int, Dictionary<int, int>>();
+            var groupsOfPlayer = new Dictionary<int, List<int>>();
             for (var g = 0; g < groups.Count; g++)
             {
                 var match = table.Matches[groups[g].Match];
                 var tournament = tournamentOfThread[match.Thread];
                 matchesWithGames[match.Thread]++;
                 groupsOfTournament[tournament].Add(g);
+                var playersOfMatch = new[] { match.A, match.B }.Where(player => player >= 0).Distinct().ToArray();
+                foreach (var player in playersOfMatch)
+                {
+                    if (!groupsOfPlayer.TryGetValue(player, out var groupsOfThis))
+                    {
+                        groupsOfPlayer.Add(player, groupsOfThis = []);
+                    }
+                    groupsOfThis.Add(g);
+                }
                 var seenFormats = new HashSet<int>();
                 foreach (var game in Games(games, order, groups[g]))
                 {
@@ -78,7 +117,7 @@ namespace TournamentTeamCollector
                         groupsOfFormat[game.Format].Add(g);
                     }
                     Count(tournamentFormats[tournament], game.Format);
-                    foreach (var player in new[] { match.A, match.B }.Where(player => player >= 0).Distinct())
+                    foreach (var player in playersOfMatch)
                     {
                         if (!playerFormats.TryGetValue(player, out var counts))
                         {
@@ -99,6 +138,7 @@ namespace TournamentTeamCollector
 
             Directory.CreateDirectory(Path.Combine(directory, FormatsFolder));
             Directory.CreateDirectory(Path.Combine(directory, TournamentsFolder));
+            Directory.CreateDirectory(Path.Combine(directory, PlayersFolder));
 
             WriteJson(Path.Combine(directory, "index.json"), json =>
             {
@@ -215,11 +255,19 @@ namespace TournamentTeamCollector
                 WriteMatches(Path.Combine(directory, TournamentsFolder, tournaments[t].Id + ".json"),
                     games, alts, order, groupsOfTournament[t].Select(g => groups[g]), -1);
             }
+            foreach (var (player, groupsOfThis) in groupsOfPlayer)
+            {
+                if (PlayerFileName(table.PlayerKeys[player]) is string name)
+                {
+                    WriteMatches(Path.Combine(directory, PlayersFolder, name + ".json"),
+                        games, alts, order, groupsOfThis.Select(g => groups[g]), -1);
+                }
+            }
         }
 
         /// <summary>
-        /// A Format or Tournament file: its Matches with all their Games and the Teams, Players and names these use, each
-        /// table holding only what the file needs.
+        /// A Format, Tournament or Player file: its Matches with all their Games and the Teams, Players and names these use,
+        /// each table holding only what the file needs.
         /// </summary>
         /// <param name="firstFormat">The Format of a Format file, listed first in its formats table; -1 for none.</param>
         private static void WriteMatches(
