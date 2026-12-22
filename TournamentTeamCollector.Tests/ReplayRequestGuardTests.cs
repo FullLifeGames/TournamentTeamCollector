@@ -65,13 +65,13 @@ namespace TournamentTeamCollector.Tests
             }
             Assert.That(guard.StopReason, Is.EqualTo(StopReason.None));
 
-            Assert.ThrowsAsync(Is.InstanceOf<OperationCanceledException>(), () => client.GetAsync(Gone));
+            await Assert.ThrowsAsync(Is.InstanceOf<OperationCanceledException>(), () => client.GetAsync(Gone));
             Assert.That(guard.StopReason, Is.EqualTo(StopReason.Refused));
             Assert.That(guard.StopToken.IsCancellationRequested, Is.True);
             Assert.That(guard.StopMessage, Does.Contain("HTTP 403"));
 
             // Nothing goes out after the stop.
-            Assert.ThrowsAsync(Is.InstanceOf<OperationCanceledException>(), () => client.GetAsync(Present));
+            await Assert.ThrowsAsync(Is.InstanceOf<OperationCanceledException>(), () => client.GetAsync(Present));
             Assert.That(server.Requests, Has.Count.EqualTo(ReplayRequestGuard.RefusalsToStop));
         }
 
@@ -86,7 +86,7 @@ namespace TournamentTeamCollector.Tests
             {
                 (await client.GetAsync(Gone)).Dispose();
             }
-            Assert.ThrowsAsync(Is.InstanceOf<OperationCanceledException>(), () => client.GetAsync(Gone));
+            await Assert.ThrowsAsync(Is.InstanceOf<OperationCanceledException>(), () => client.GetAsync(Gone));
             Assert.That(guard.StopReason, Is.EqualTo(StopReason.Refused));
         }
 
@@ -118,7 +118,7 @@ namespace TournamentTeamCollector.Tests
             (await client.GetAsync(Gone)).Dispose();
             // Known to be gone: answered without a request, so it does not count.
             (await client.GetAsync(Gone)).Dispose();
-            Assert.ThrowsAsync(Is.InstanceOf<OperationCanceledException>(), () => client.GetAsync(Present));
+            await Assert.ThrowsAsync(Is.InstanceOf<OperationCanceledException>(), () => client.GetAsync(Present));
 
             Assert.That(guard.StopReason, Is.EqualTo(StopReason.RequestLimit));
             Assert.That(guard.Sent, Is.EqualTo(2));
