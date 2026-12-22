@@ -275,9 +275,9 @@ namespace TournamentTeamCollector
 
         /// <summary>
         /// Whole days since 1970-01-01 UTC; -1 for no date. The parser writes post dates as Smogon shows them, to the minute
-        /// and without offset (taken as UTC). A post whose date it could not read gets the time of the crawl instead, with
-        /// offset and fractions of a second: that is no post date, and it would chain a thread to every later Tournament of
-        /// the same name (2,522 such dates in the output of 2026-11-17).
+        /// and without offset (taken as UTC). A post whose date it could not read has <see cref="DateTime.MinValue"/>. Before
+        /// 3.3.6 it got the time of the crawl, with offset and fractions of a second: that is no post date, and it would chain
+        /// a thread to every later Tournament of the same name (2,522 such dates in the output of 2026-11-17).
         /// </summary>
         public static int Day(DateTime time)
         {
