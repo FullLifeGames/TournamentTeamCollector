@@ -10,35 +10,52 @@ namespace TournamentTeamCollector
     /// </summary>
     public static class AltPlayers
     {
+        /// <summary>
+        /// How long after its last Game an Alt is listed for its Player: three years, counted as the app counts them, which
+        /// shows only Smogon names in older Games. Nobody should be found by a name they gave up years ago.
+        /// </summary>
+        public static readonly TimeSpan ListedAfterLastGame = TimeSpan.FromDays(3 * 365.25);
+
+        /// <summary>A Showdown id among the Alts.</summary>
+        /// <param name="Name">As spelled in its newest Game.</param>
+        /// <param name="LastGame">Upload time of its newest Game.</param>
+        /// <param name="IsPlayersName">Whether it is the id of its Player's Smogon name.</param>
+        internal readonly record struct AltId(string Name, int LastGame, bool IsPlayersName);
+
         public sealed class Assignment
         {
-            internal Assignment(int[] altId, int[] playerOfAltId, string[] altIdNames)
+            internal Assignment(int[] altId, int[] playerOfAltId, AltId[] altIds)
             {
                 _altId = altId;
                 _playerOfAltId = playerOfAltId;
-                _altIdNames = altIdNames;
+                _altIds = altIds;
             }
 
             private readonly int[] _altId;
             private readonly int[] _playerOfAltId;
-            private readonly string[] _altIdNames;
+            private readonly AltId[] _altIds;
 
             /// <summary>The Player of an Alt (an index into <see cref="ScoutedGames.Alts"/>), or -1.</summary>
             public int PlayerOf(int alt) => alt >= 0 && _altId[alt] >= 0 ? _playerOfAltId[_altId[alt]] : -1;
 
-            /// <summary>The Alts of each Player that has any, as spelled in their newest Game.</summary>
-            public Dictionary<int, List<string>> AltsOfPlayers()
+            /// <summary>
+            /// The Alts to list for each Player that has any, as spelled in their newest Game: those used within
+            /// <see cref="ListedAfterLastGame"/> before <paramref name="now"/>, and the Player's own name however old, which
+            /// tells nothing new. The Alts left out are still assigned (<see cref="PlayerOf"/>).
+            /// </summary>
+            public Dictionary<int, List<string>> AltsOfPlayers(DateTime now)
             {
+                var oldest = (now.ToUniversalTime() - ListedAfterLastGame - DateTime.UnixEpoch).TotalSeconds;
                 var alts = new Dictionary<int, List<string>>();
                 for (var id = 0; id < _playerOfAltId.Length; id++)
                 {
-                    if (_playerOfAltId[id] is var player and >= 0)
+                    if (_playerOfAltId[id] is var player and >= 0 && (_altIds[id].IsPlayersName || _altIds[id].LastGame >= oldest))
                     {
                         if (!alts.TryGetValue(player, out var list))
                         {
                             alts.Add(player, list = []);
                         }
-                        list.Add(_altIdNames[id]);
+                        list.Add(_altIds[id].Name);
                     }
                 }
                 foreach (var list in alts.Values)
@@ -153,7 +170,8 @@ namespace TournamentTeamCollector
                     playerOfAltId[id] = player;
                 }
             }
-            return new Assignment(altId, playerOfAltId, newest.Select((entry, id) => entry.Name ?? ids[id]).ToArray());
+            return new Assignment(altId, playerOfAltId,
+                newest.Select((entry, id) => new AltId(entry.Name ?? ids[id], entry.UploadTime, Same(id, playerOfAltId[id]))).ToArray());
         }
     }
 }
