@@ -192,7 +192,7 @@ namespace TournamentTeamCollector.Tests
             Assert.That(PlayerOf("Kor"), Is.EqualTo("kor"));
             // Nothing tells which of alpha and beta x1 is.
             Assert.That(PlayerOf("x1"), Is.Null);
-            Assert.That(alts.AltsOfPlayers()[table.FindPlayer("mada")!.Value], Is.EqualTo(new[] { "Mada", "mada (smog)" }));
+            Assert.That(alts.AltsOfPlayers(DateTime.UnixEpoch)[table.FindPlayer("mada")!.Value], Is.EqualTo(new[] { "Mada", "mada (smog)" }));
 
             byte SideOfA(string replay) => games.Games
                 .Where(game => table.Threads[table.Matches[game.Match].Thread].Links[game.Link].EndsWith(replay))
@@ -341,6 +341,45 @@ namespace TournamentTeamCollector.Tests
             Assert.That(Directory.GetFiles(dir.File("Matches/Players")).Select(Path.GetFileName),
                 Is.EquivalentTo(new[] { "mada.json", "setsu.json", "kor.json" }), "a key too long for a file name gets none");
             Assert.That(Read("players.json")["players"]!.Select(player => (string?)player[0]), Does.Contain(longKey));
+        }
+
+        [Test]
+        public void PlayersJsonLeavesOutAltsNotUsedForThreeYearsExceptThePlayersOwnName()
+        {
+            using var dir = new TempDirectory();
+            var now = new DateTime(2026, 12, 22, 16, 0, 0, DateTimeKind.Utc);
+            // Three years as the app counts them: 3 * 365.25 days.
+            var threeYearsAgo = (int)(now - DateTime.UnixEpoch).TotalSeconds - 94_672_800;
+            var table = ParserOutput.Table(
+                ParserOutput.Match("1", "Gen Cup - Finals", "alpha", "beta",
+                    Server + "gen9ou-101", Server + "gen9ou-102", Server + "gen9ou-103", Server + "gen9ou-104").Posted(2023, 1, 1),
+                ParserOutput.Match("1", "Gen Cup - Finals", "gamma", "delta", Server + "gen9ou-105").Posted(2023, 1, 2)
+            );
+            File.WriteAllText(dir.File("categories.json"), """{ "categories": ["Other"], "fallback": "Other" }""");
+            var rules = CategoryRules.Load(dir.File("categories.json"));
+            var (tournaments, tournamentOfThread) = TournamentGrouping.Derive(table, null, rules, new Overrides());
+            var games = new ScoutedGames(table);
+            games.AddThread("1", Teams(
+                ("gen9ou-101", "Alpha", "beta old", threeYearsAgo - 1, "Alpha"),
+                ("gen9ou-102", "Alpha", "beta edge", threeYearsAgo, "Alpha"),
+                // One Showdown user, whose newest Game counts.
+                ("gen9ou-103", "Alpha", "Beta New", threeYearsAgo - 5000, "Alpha"), ("gen9ou-104", "Alpha", "beta.new", threeYearsAgo + 5000, "Alpha"),
+                ("gen9ou-105", "Gamma!", "delta old", threeYearsAgo - 9000, "Gamma!")));
+
+            MatchFiles.Write(dir.File("Matches"), games, tournaments, tournamentOfThread, rules, new Overrides(), now);
+
+            JObject Read(string path) => JsonFile.Read(dir.File(Path.Combine("Matches", path)));
+            var alts = Read("players.json")["players"]!.ToDictionary(player => (string)player[0]!, player => player[2]!.Values<string>().ToArray());
+            Assert.That(alts["beta"], Is.EqualTo(new[] { "beta edge", "beta.new" }));
+            Assert.That(alts["gamma"], Is.EqualTo(new[] { "Gamma!" }), "the Player's own name, however old");
+            Assert.That(alts["delta"], Is.Empty, "still a Player, without Alts");
+
+            // The Games keep the names of the replay, and the old Alts still tell which side Player a played.
+            foreach (var path in new[] { "Formats/gen9ou.json", "Tournaments/gen-cup.json", "Players/beta.json" })
+            {
+                var game = Read(path)["games"]!.Single(game => (string?)game[0] == "gen9ou-101");
+                Assert.That(((string?)game[3], (string?)game[4], (int)game[8]!), Is.EqualTo(("Alpha", "beta old", 1)), path);
+            }
         }
 
         // The app names the files the same way (playerPath in src/tournament/files.ts of replay-scouter-app).

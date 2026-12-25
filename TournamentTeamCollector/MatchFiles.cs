@@ -54,6 +54,7 @@ namespace TournamentTeamCollector
         }
 
         /// <summary>Writes all files of the folder into <paramref name="directory"/>, which must be empty or not exist.</summary>
+        /// <param name="generated">The time of the run, which also decides which Alts players.json lists.</param>
         public static void Write(
             string directory, ScoutedGames games, IReadOnlyList<Tournament> tournaments, int[] tournamentOfThread, CategoryRules rules,
             Overrides overrides, DateTime generated)
@@ -219,7 +220,7 @@ namespace TournamentTeamCollector
                 json.WriteEndObject();
             });
 
-            var altsOfPlayers = alts.AltsOfPlayers();
+            var altsOfPlayers = alts.AltsOfPlayers(generated);
             WriteJson(Path.Combine(directory, "players.json"), json =>
             {
                 json.WriteStartObject();

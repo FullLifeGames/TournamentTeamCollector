@@ -21,6 +21,8 @@ namespace TournamentTeamCollector.Tests
 
         private JObject Read(string path) => JsonFile.Read(Out(Path.Combine(MatchFiles.Folder, path)));
 
+        private static MovedClock ClockAt(DateTimeOffset time) => new(time - DateTimeOffset.UtcNow);
+
         private static int Day(int year, int month, int day) => (int)(new DateTime(year, month, day) - DateTime.UnixEpoch).TotalDays;
 
         [SetUp]
@@ -67,6 +69,8 @@ namespace TournamentTeamCollector.Tests
                 MatchFiles = true,
                 ForumsPath = _dir.File("parser/forums.json"),
                 CategoriesPath = _dir.File("categories.json"),
+                // Half a year after the replays: players.json leaves out Alts not used for three years.
+                Clock = ClockAt(new DateTimeOffset(2025, 12, 1, 0, 0, 0, TimeSpan.Zero)),
             };
             ParserOutput.Write(_options.MatchesPath, ParserOutput.SmogonUsers(
                 new Dictionary<string, string>() { ["pitfire"] = "Pitfire", ["cl main"] = "CL Main" },
@@ -288,6 +292,18 @@ namespace TournamentTeamCollector.Tests
             {
                 Assert.That(takenOver[path], Is.EqualTo(text), path);
             }
+        }
+
+        [Test]
+        public async Task TheTimeOfTheRunDecidesWhichAltsAreTooOldForPlayersJson()
+        {
+            _options.Clock = ClockAt(new DateTimeOffset(2028, 12, 1, 0, 0, 0, TimeSpan.Zero));
+
+            Assert.That(await Collector.RunAsync(_options, _server), Is.EqualTo(ExitCodes.Done));
+
+            Assert.That((string?)Read("index.json")["generated"], Does.StartWith("2028-12-01T"));
+            Assert.That(Read("players.json")["players"]!.Select(player => ((string?)player[0], string.Join(",", player[2]!))),
+                Is.EqualTo(new[] { ("cl main", ""), ("pitfire", "pitfire") }), "chansey and lulu was last used in June 2025");
         }
 
         [Test]

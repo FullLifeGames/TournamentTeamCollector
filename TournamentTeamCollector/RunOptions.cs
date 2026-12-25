@@ -64,7 +64,7 @@ namespace TournamentTeamCollector
         /// <summary>How long a replay that the server answered with 404 is not requested again.</summary>
         public TimeSpan MissingReplayRecheck { get; set; } = TimeSpan.FromDays(30);
 
-        /// <summary>The time for <see cref="ScoutedTournaments"/>; tests move it.</summary>
+        /// <summary>The time for <see cref="ScoutedTournaments"/> and <see cref="TournamentTeamCollector.MatchFiles"/>; tests move it.</summary>
         public TimeProvider Clock { get; set; } = TimeProvider.System;
 
         /// <summary>

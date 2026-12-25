@@ -13,8 +13,11 @@ namespace TournamentTeamCollector
         private int[]? _tournamentOfThread;
         private ScoutedGames? _games;
 
-        private MatchFileRun(CategoryRules rules, Overrides overrides, ForumTree? forums)
+        private readonly TimeProvider _clock;
+
+        private MatchFileRun(CategoryRules rules, Overrides overrides, ForumTree? forums, TimeProvider clock)
         {
+            _clock = clock;
             Rules = rules;
             Overrides = overrides;
             Forums = forums;
@@ -65,7 +68,7 @@ namespace TournamentTeamCollector
                     Console.Error.WriteLine($"{e.Message}: the Categories of the Tournaments come from their names, else \"{rules.Categories[rules.Fallback]}\"");
                 }
             }
-            return new MatchFileRun(rules, overrides, forums);
+            return new MatchFileRun(rules, overrides, forums, options.Clock);
         }
 
         /// <summary>Groups the threads of the read matches into Tournaments; call it once all matches are read.</summary>
@@ -85,7 +88,7 @@ namespace TournamentTeamCollector
         public void Write(string directory)
         {
             Games.Complete();
-            MatchFiles.Write(directory, Games, Tournaments, _tournamentOfThread!, Rules, Overrides, DateTime.UtcNow);
+            MatchFiles.Write(directory, Games, Tournaments, _tournamentOfThread!, Rules, Overrides, _clock.GetUtcNow().UtcDateTime);
             Console.WriteLine($"Wrote {Games.Games.Count} Games of {Games.Formats.Count} Formats with {Games.Teams.Count} Teams into {MatchFiles.Folder}/");
         }
     }
